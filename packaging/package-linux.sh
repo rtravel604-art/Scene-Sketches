@@ -30,7 +30,7 @@ Package: scene-sketches
 Version: $VERSION
 Architecture: amd64
 Maintainer: rtravel604-art
-Depends: libc6 (>= 2.39), libgcc-s1, libasound2t64 | libasound2, libx11-6, libxi6, libgl1, fonts-dejavu-core
+Depends: libc6 (>= 2.39), libgcc-s1, libasound2t64 | libasound2, libx11-6, libxi6, libgl1, libwayland-client0, fonts-dejavu-core
 Recommends: xdg-desktop-portal-gtk | zenity, ffmpeg
 Section: graphics
 Priority: optional
