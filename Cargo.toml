@@ -1,0 +1,24 @@
+[package]
+name = "scene-sketches"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+audrey = { version = "0.3", default-features = false, features = ["wav", "ogg_vorbis", "flac"] }
+fontdue = "0.9"
+macroquad = { version = "0.4", features = ["audio"] }
+miniz_oxide = "0.8"
+rfd = "0.15"
+serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde_json = "1.0.154"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_Pointer", "Win32_System_Threading", "Win32_Graphics_Gdi"] }
+
+# Drawing and video export do a lot of pixel work: keep debug builds fast too.
+[profile.dev]
+opt-level = 2
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 3

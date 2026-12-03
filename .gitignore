@@ -1,0 +1,13 @@
+# Rust build files
+/target/
+
+# Private credentials
+.env
+.env.*
+!.env.example
+
+
+/shots/selftest-camera.mp4
+
+
+/shots/*.bak
