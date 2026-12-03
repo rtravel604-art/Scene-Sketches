@@ -17,7 +17,7 @@ fn preview_font() -> Option<Font> {
     PREVIEW_FONT.with(|f| {
         let mut f = f.borrow_mut();
         if f.is_none() {
-            let loaded = ["C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
+           let loaded = ["C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf"]
                 .iter()
                 .find_map(|p| std::fs::read(p).ok())
                 .and_then(|b| load_ttf_font_from_bytes(&b).ok());
