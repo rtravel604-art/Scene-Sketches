@@ -3,7 +3,7 @@
 //! Options:
 //!   --screenshot <file.png>   draw about 120 frames, save the window as PNG and exit
 //!   --self-test <file.json>   drive the app with scripted input, check the core loop, write results and exit
-
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod app;
 mod audio;
 mod camera;
