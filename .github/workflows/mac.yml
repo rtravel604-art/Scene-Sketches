@@ -1,0 +1,27 @@
+name: Mac installer
+
+# Adds the Mac DMG to a release that already exists
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Existing release tag, for example v0.1.0"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build DMG
+        run: bash packaging/package-macos.sh "${VERSION#v}"
+      - name: Add to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$VERSION" dist/*.dmg --clobber
