@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install sound library headers
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config libwayland-dev
       - name: Build packages
         run: bash packaging/package-linux.sh "${VERSION#v}"
       - name: Add to release
