@@ -27,6 +27,117 @@ fn preview_font() -> Option<Font> {
     })
 }
 
+thread_local! {
+    static PREMUL: RefCell<Option<Option<Material>>> = const { RefCell::new(None) };
+}
+
+/// Drawings uploaded with premultiplied alpha are drawn with this material.
+fn premul_material() -> Option<Material> {
+    PREMUL.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.is_none() {
+            let vertex = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+varying lowp vec2 uv;
+varying lowp vec4 color;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1);
+    color = color0 / 255.0;
+    uv = texcoord;
+}"#;
+            let fragment = r#"#version 100
+varying lowp vec4 color;
+varying lowp vec2 uv;
+uniform sampler2D Texture;
+void main() {
+    // red below 1 washes the colours toward white (Light Table)
+    lowp vec4 t = texture2D(Texture, uv);
+    lowp float w = 1.0 - color.r;
+    gl_FragColor = vec4(mix(t.rgb, vec3(t.a), w), t.a) * color.a;
+}"#;
+            use miniquad::{BlendFactor, BlendState, BlendValue, Equation};
+            let blend = BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::OneMinusValue(BlendValue::SourceAlpha));
+            let mat = load_material(
+                ShaderSource::Glsl { vertex, fragment },
+                MaterialParams { pipeline_params: PipelineParams { color_blend: Some(blend), alpha_blend: Some(blend), ..Default::default() }, ..Default::default() },
+            )
+            .ok();
+            *m = Some(mat);
+        }
+        m.clone().unwrap()
+    })
+}
+
+thread_local! {
+    static WASH: RefCell<Option<Option<Material>>> = const { RefCell::new(None) };
+}
+
+/// Straight-alpha drawings shown washed out (Light Table): red below 1 mixes toward white.
+fn wash_material() -> Option<Material> {
+    WASH.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.is_none() {
+            let vertex = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+varying lowp vec2 uv;
+varying lowp vec4 color;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1);
+    color = color0 / 255.0;
+    uv = texcoord;
+}"#;
+            let fragment = r#"#version 100
+varying lowp vec4 color;
+varying lowp vec2 uv;
+uniform sampler2D Texture;
+void main() {
+    lowp vec4 t = texture2D(Texture, uv);
+    gl_FragColor = vec4(mix(t.rgb, vec3(1.0), 1.0 - color.r), t.a * color.a);
+}"#;
+            use miniquad::{BlendFactor, BlendState, BlendValue, Equation};
+            let blend = BlendState::new(Equation::Add, BlendFactor::Value(BlendValue::SourceAlpha), BlendFactor::OneMinusValue(BlendValue::SourceAlpha));
+            let mat = load_material(
+                ShaderSource::Glsl { vertex, fragment },
+                MaterialParams { pipeline_params: PipelineParams { color_blend: Some(blend), alpha_blend: Some(blend), ..Default::default() }, ..Default::default() },
+            )
+            .ok();
+            *m = Some(mat);
+        }
+        m.clone().unwrap()
+    })
+}
+
+/// How much the Light Table washes other layers toward white, and how much of them still shows.
+pub const LIGHT_TABLE_WASH: f32 = 0.7;
+pub const LIGHT_TABLE_ALPHA: f32 = 0.8;
+
+/// Material for a washed-out drawing (premultiplied or straight alpha).
+pub fn wash_layer_material(premultiplied: bool) {
+    let m = if premultiplied { premul_material() } else { wash_material() };
+    if let Some(m) = m {
+        gl_use_material(&m);
+    }
+}
+
+/// Use the premultiplied-alpha material while drawing cached drawings (Preferences > Advanced).
+pub fn layer_material(on: bool) {
+    if on {
+        if let Some(m) = premul_material() {
+            gl_use_material(&m);
+        }
+    } else {
+        gl_use_default_material();
+    }
+}
+
 pub fn quad(tex: Option<&Texture2D>, p: [Vec2; 4], col: Color) {
     let v = |q: Vec2, u: f32, w: f32| Vertex::new(q.x, q.y, 0.0, u, w, col);
     draw_mesh(&Mesh { vertices: vec![v(p[0], 0.0, 0.0), v(p[1], 1.0, 0.0), v(p[2], 1.0, 1.0), v(p[3], 0.0, 1.0)], indices: vec![0, 1, 2, 0, 2, 3], texture: tex.cloned() });
@@ -44,7 +155,7 @@ fn dashed(a: Vec2, b: Vec2, col: Color, th: f32) {
     }
 }
 
-fn poly_contains(p: Vec2, poly: &[Vec2]) -> bool {
+pub fn poly_contains(p: Vec2, poly: &[Vec2]) -> bool {
     let mut inside = false;
     let n = poly.len();
     let mut j = n - 1;
@@ -62,7 +173,7 @@ impl App {
     pub fn canvas_pt(&self, c: Vec2) -> Vec2 {
         self.view.to_screen(c)
     }
-    fn corners_of(&self, m: &Affine, w: f32, h: f32) -> [Vec2; 4] {
+    pub(crate) fn corners_of(&self, m: &Affine, w: f32, h: f32) -> [Vec2; 4] {
         let f = |x: f32, y: f32| {
             let (a, b) = m.apply(x, y);
             self.view.to_screen(vec2(a, b))
@@ -81,29 +192,14 @@ impl App {
         self.view.rot = 0.0;
     }
 
-    fn onion_texture(&mut self, id: Id, prev: bool) -> Option<Texture2D> {
-        let p = self.proj.panel(id)?;
-        let key = p.look_key();
-        if let Some((k, t, pv)) = self.onion_tex.get(&id) {
-            if *k == key && *pv == prev {
-                return Some(t.clone());
-            }
-        }
-        let comp = raster::composite(p, self.proj.width, self.proj.height, None);
-        let tint = if prev { [215, 50, 50] } else { [40, 150, 80] };
-        let px = raster::onion_tint(&comp, tint, 0.45);
-        let t = Texture2D::from_rgba8(self.proj.width as u16, self.proj.height as u16, &px);
-        self.onion_tex.insert(id, (key, t.clone(), prev));
-        Some(t)
-    }
-
     // ------------------------------------------------------------ drawing the stage
     pub fn stage_ui(&mut self, ui: &mut Ui, r: Rect) {
         ui.drawn.insert("stage");
         let status_h = 22.0;
         let area = Rect::new(r.x, r.y, r.w, r.h - status_h);
         self.stage = area;
-        draw_rectangle(area.x, area.y, area.w, area.h, C_STAGE);
+        let g = (self.prefs.get(crate::prefs::Pref::StageGrey) / 100.0).clamp(0.0, 1.0);
+        draw_rectangle(area.x, area.y, area.w, area.h, Color::new(g, g, g, 1.0));
         let new_center = vec2(area.x + area.w / 2.0, area.y + area.h / 2.0);
         if self.fit_pending {
             self.view.center = new_center;
@@ -116,12 +212,12 @@ impl App {
         let mut saved_view: Option<(f32, Vec2, f32)> = None;
         let mut cam_fit = 0.0;
         let camera_view = self.docking.layout.camera_view;
-        if self.playing || camera_view {
+        if (self.playing && self.prefs.on(crate::prefs::Pref::CameraPlayback)) || camera_view {
             let cam = self.current_camera();
             if !cam.is_home(w, h) || camera_view {
                 cam_fit = ((area.w - 60.0) / w as f32).min((area.h - 60.0) / h as f32).max(0.05);
                 saved_view = Some((self.view.zoom, self.view.pan, self.view.rot));
-                self.view.zoom = cam_fit * cam.zoom;
+                self.view.zoom = cam_fit * cam.eff_zoom();
                 self.view.pan = vec2(cam.x, cam.y);
                 self.view.rot = -cam.rotation;
             }
@@ -133,36 +229,72 @@ impl App {
         quad(None, sh, Color::new(0.0, 0.0, 0.0, 0.12));
         quad(None, cc, WHITE);
 
-        // onion skin: previous panels in red, next panels in green
-        if self.onion && !self.playing {
-            let refs = self.proj.refs();
-            let i = self.proj.flat_index(self.sel);
-            for k in 1..=self.onion_count as usize {
-                if i >= k {
-                    if let Some(t) = self.onion_texture(refs[i - k].id, true) {
-                        quad(Some(&t), cc, Color::new(1.0, 1.0, 1.0, 1.0 / k as f32));
-                    }
-                }
-                if i + k < refs.len() {
-                    if let Some(t) = self.onion_texture(refs[i + k].id, false) {
-                        quad(Some(&t), cc, Color::new(1.0, 1.0, 1.0, 1.0 / k as f32));
+        // onion skin: previous panels in red, next panels in green (onion.rs)
+        let flipping = self.draw_onion(cc);
+
+        // layers bottom to top
+        // while flipping through the Onion Skin, the neighbouring panel shows instead
+        let stack = if flipping { vec![] } else { self.panel().render_stack() };
+        let sel = self.sel;
+        // Renderer: the CPU reference renderer composites the whole panel on the processor
+        // Light Table: layers other than the selected one (and its group's layers) show washed out;
+        // each layer is drawn on its own then, even with the CPU renderer
+        let light = self.light_table && !self.playing;
+        let cpu = self.prefs.get(crate::prefs::Pref::Renderer) >= 0.5 && !light;
+        if cpu {
+            if let Some(t) = self.cpu_stage_texture() {
+                quad(Some(&t), cc, WHITE);
+            }
+        }
+        for (li, op) in stack {
+            let washed = light && !self.is_selected_layer_or_child(li);
+            if !cpu && self.view.zoom > 1.05 {
+                // bitmap layers above 100 % catch up with changes before showing their full density
+                if let Some(x) = self.proj.panel_mut(sel).map(|p| &mut p.layers[li]) {
+                    if crate::hires::has_density(x) && self.stroke.as_ref().map(|s| s.layer != x.id).unwrap_or(true) {
+                        crate::hires::sync(x, w, h);
                     }
                 }
             }
-        }
-
-        // layers bottom to top
-        let stack = self.panel().render_stack();
-        let sel = self.sel;
-        for (li, op) in stack {
             let l = self.proj.panel(sel).unwrap().layers[li].clone();
-            if let Some(t) = self.tex.get(&l, w, h) {
-                quad(Some(&t), cc, Color::new(1.0, 1.0, 1.0, op));
+            let detail = if cpu { None } else { self.detail_texture(&l) };
+            let gpu_tex = if cpu { None } else { detail.or_else(|| self.tex.get(&l, w, h)) };
+            // layer animation: the layer moves, scales, turns and fades with the playhead
+            let (cc, op) = match crate::animatic::layer_key_at(&l, self.cam_local_frame() as f32) {
+                Some(k) => (self.corners_of(&crate::animatic::layer_affine(&k, w, h, l.pivot), w as f32, h as f32), op * k.opacity.clamp(0.0, 1.0)),
+                None => (cc, op),
+            };
+            if let Some(t) = gpu_tex {
+                // Smooth Textures on Vector Layers decides how zoomed-in drawings look
+                let smooth = l.kind != LayerKind::Vector || self.prefs.on(crate::prefs::Pref::SmoothTextures);
+                let tid = t.raw_miniquad_id();
+                unsafe { get_internal_gl() }.quad_context.texture_set_mag_filter(tid, if smooth { miniquad::FilterMode::Linear } else { miniquad::FilterMode::Nearest });
+                let pm = self.tex.premultiply;
+                if washed {
+                    wash_layer_material(pm);
+                    quad(Some(&t), cc, Color::new(1.0 - LIGHT_TABLE_WASH, 1.0, 1.0, op * LIGHT_TABLE_ALPHA));
+                    layer_material(false);
+                } else {
+                    layer_material(pm);
+                    quad(Some(&t), cc, Color::new(1.0, 1.0, 1.0, op));
+                    if pm {
+                        layer_material(false);
+                    }
+                }
             }
             if let Some(f) = &self.floating {
                 if f.layer == l.id && f.panel == sel {
                     let fc = self.corners_of(&f.m, f.w as f32, f.h as f32);
                     quad(Some(&f.tex), fc, Color::new(1.0, 1.0, 1.0, op));
+                }
+                // Cutter with Ctrl: the parts cut from other layers show on their own layers
+                if f.panel == sel {
+                    for (id, _, t) in &f.others {
+                        if *id == l.id {
+                            let fc = self.corners_of(&f.m, f.w as f32, f.h as f32);
+                            quad(Some(t), fc, Color::new(1.0, 1.0, 1.0, op));
+                        }
+                    }
                 }
             }
         }
@@ -174,20 +306,18 @@ impl App {
                 quad(Some(&f.tex), fc, WHITE);
             }
         }
+        // the animatic while it plays: transitions and pictures of the video track (timeline.rs)
+        self.stage_animatic(cc);
 
         // camera frame and safe areas
         for i in 0..4 {
             let (a, b) = (cc[i], cc[(i + 1) % 4]);
             draw_line(a.x, a.y, b.x, b.y, 1.0, Color::new(0.55, 0.55, 0.55, 1.0));
         }
-        if self.safe_area {
-            for f in [0.9f32, 0.8] {
-                let m = Affine::translate(w as f32 * (1.0 - f) / 2.0, h as f32 * (1.0 - f) / 2.0);
-                let c = self.corners_of(&m, w as f32 * f, h as f32 * f);
-                for i in 0..4 {
-                    dashed(c[i], c[(i + 1) % 4], Color::new(0.35, 0.35, 0.35, 0.8), 1.0);
-                }
-            }
+        // grid, safe areas, 4:3 areas, proportion grid (the Stage view bar, stagebar.rs)
+        self.stage_guides();
+        if saved_view.is_none() && !self.playing {
+            self.stage_camera_extras(area);
         }
 
         if let Some((z, p, r)) = saved_view {
@@ -206,20 +336,43 @@ impl App {
                 self.view.rot = r;
             }
         }
+        // lines still being redrawn in the background show as an outline
+        self.outline_preview();
         self.stage_overlays(ui);
         ui.clip(None);
         self.stage_input(ui, area);
-        self.stage_status(ui, Rect::new(r.x, r.y + r.h - status_h, r.w, status_h));
+        self.stage_bar(ui, Rect::new(r.x, r.y + r.h - status_h, r.w, status_h));
     }
 
     fn stage_overlays(&mut self, ui: &mut Ui) {
         let m = ui.inp.mouse;
         let col = Color::new(0.1, 0.5, 0.9, 1.0);
-        // brush outline
-        if self.tool.draws() && self.stage.contains(m) && self.pan_drag.is_none() {
+        // brush outline / O+drag resize preview / Alt snap indicator
+        if self.o_drag.is_none() && self.tool.draws() && self.stage.contains(m) && self.pan_drag.is_none() {
             let r = self.props.size_of(self.tool) / 2.0 * self.view.zoom;
+            if self.prefs.on(crate::prefs::Pref::RealisticPreview) && self.tool != Tool::Eraser {
+                // Realistic Preview: the tip shows in the real colour and opacity
+                let c = self.color;
+                draw_circle(m.x, m.y, r.max(1.5), Color::from_rgba(c[0], c[1], c[2], (self.props.opacity * 160.0) as u8));
+            }
             draw_circle_lines(m.x, m.y, r.max(1.5), 1.0, Color::new(0.2, 0.2, 0.2, 0.7));
             draw_circle_lines(m.x, m.y, r.max(1.5) + 1.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.6));
+            if ui.inp.alt && !ui.inp.shift {
+                let cm = self.view.to_canvas(m);
+                if let Some(sp) = self.snap_to_artwork(cm, None) {
+                    let s = self.view.to_screen(sp);
+                    draw_circle_lines(s.x, s.y, 5.5, 1.5, C_ACCENT_HI);
+                }
+            }
+        }
+        if let Some((p0, _, t)) = self.o_drag {
+            let sz = self.props.size_of(t);
+            let r = (sz / 2.0 * self.view.zoom).max(1.5);
+            draw_circle_lines(p0.x, p0.y, r, 1.5, C_ACCENT_HI);
+            draw_circle_lines(p0.x, p0.y, r + 1.0, 1.0, Color::new(0.1, 0.1, 0.1, 0.8));
+            let txt = format!("Size: {:.0} px", sz);
+            draw_rectangle(p0.x + 12.0, p0.y - 24.0, 82.0, 20.0, Color::new(0.12, 0.12, 0.14, 0.85));
+            ui.text(&txt, p0.x + 18.0, p0.y - 9.0, 12.0, WHITE);
         }
         // shape preview
         if let Some((a, b)) = self.shape {
@@ -252,6 +405,8 @@ impl App {
                 draw_circle(p0.x, p0.y, 3.0, col);
             }
         }
+        // alignment guides
+        self.draw_guides();
         // marquee / lasso
         if let Some((a, b)) = self.marquee {
             let pts = [a, vec2(b.x, a.y), b, vec2(a.x, b.y)].map(|p| self.view.to_screen(p));
@@ -259,14 +414,18 @@ impl App {
                 dashed(pts[i], pts[(i + 1) % 4], col, 1.5);
             }
         }
-        if self.lasso.len() > 1 {
-            for i in 0..self.lasso.len() {
-                let p0 = self.view.to_screen(self.lasso[i]);
-                let p1 = self.view.to_screen(self.lasso[(i + 1) % self.lasso.len()]);
-                draw_line(p0.x, p0.y, p1.x, p1.y, 1.5, col);
+        if !self.lasso.is_empty() {
+            // the freehand path only, up to the pointer: no straight line back to the start
+            let mut pts: Vec<Vec2> = self.lasso.iter().map(|p| self.view.to_screen(*p)).collect();
+            if ui.inp.down[0] {
+                pts.push(m);
+            }
+            for k in 1..pts.len() {
+                draw_line(pts[k - 1].x, pts[k - 1].y, pts[k].x, pts[k].y, 1.5, col);
             }
         }
         if self.tool == Tool::Contour {
+            self.contour_grid();
             self.contour_overlay(ui);
         }
         self.camera_overlay(ui);
@@ -296,22 +455,65 @@ impl App {
         }
         // transform box
         if let Some(f) = &self.floating {
+            let (show_t, show_r, show_s) = self.lt_shows();
             let c = self.corners_of(&f.m, f.w as f32, f.h as f32);
             for i in 0..4 {
                 dashed(c[i], c[(i + 1) % 4], col, 1.5);
             }
-            for p in c.iter() {
-                draw_rectangle(p.x - 4.0, p.y - 4.0, 8.0, 8.0, WHITE);
-                draw_rectangle_lines(p.x - 4.0, p.y - 4.0, 8.0, 8.0, 1.5, col);
+            if show_s {
+                for p in c.iter() {
+                    draw_rectangle(p.x - 4.0, p.y - 4.0, 8.0, 8.0, WHITE);
+                    draw_rectangle_lines(p.x - 4.0, p.y - 4.0, 8.0, 8.0, 1.5, col);
+                }
+                for i in 0..4 {
+                    let p = (c[i] + c[(i + 1) % 4]) / 2.0;
+                    draw_rectangle(p.x - 3.0, p.y - 3.0, 6.0, 6.0, col);
+                }
             }
-            for i in 0..4 {
-                let p = (c[i] + c[(i + 1) % 4]) / 2.0;
-                draw_rectangle(p.x - 3.0, p.y - 3.0, 6.0, 6.0, col);
+            // Cutter: the outline that was drawn stays around the cut and moves with it
+            if self.tool == Tool::Cutter && !self.cut_outlines.is_empty() {
+                if let Some(inv) = f.orig_m.inverse() {
+                    let green = Color::new(0.35, 0.8, 0.35, 1.0);
+                    for o in &self.cut_outlines {
+                        let pts: Vec<Vec2> = o.iter().map(|p| {
+                            let q = inv.apply(p.x, p.y);
+                            let r = f.m.apply(q.0, q.1);
+                            self.view.to_screen(vec2(r.0, r.1))
+                        }).collect();
+                        for i in 0..pts.len() {
+                            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+                            draw_line(a.x, a.y, b.x, b.y, 1.2, green);
+                        }
+                    }
+                }
             }
-            let (rh, top) = self.rotate_handle(&c);
-            draw_line(top.x, top.y, rh.x, rh.y, 1.0, col);
-            draw_circle(rh.x, rh.y, 5.0, WHITE);
-            draw_circle_lines(rh.x, rh.y, 5.0, 1.5, col);
+            // Select tools: the pivot point (drag it; rotation and flips turn around it)
+            if let Some(p) = self.sel_pivot_screen() {
+                draw_circle(p.x, p.y, 4.5, WHITE);
+                draw_circle_lines(p.x, p.y, 4.5, 1.5, col);
+                draw_line(p.x - 7.0, p.y, p.x - 4.5, p.y, 1.0, col);
+                draw_line(p.x + 4.5, p.y, p.x + 7.0, p.y, 1.0, col);
+            }
+            if show_r && !matches!(self.tool, Tool::Select | Tool::SelectColour | Tool::Cutter) {
+                let (rh, top) = self.rotate_handle(&c);
+                draw_line(top.x, top.y, rh.x, rh.y, 1.0, col);
+                draw_circle(rh.x, rh.y, 5.0, WHITE);
+                draw_circle_lines(rh.x, rh.y, 5.0, 1.5, col);
+            }
+            if show_t && self.tool == Tool::LayerTransform {
+                let mid = (c[0] + c[2]) / 2.0;
+                draw_line(mid.x - 7.0, mid.y, mid.x + 7.0, mid.y, 1.2, col);
+                draw_line(mid.x, mid.y - 7.0, mid.x, mid.y + 7.0, 1.2, col);
+            }
+        }
+        // layer pivot marker when Layer Transform is active
+        if self.tool == Tool::LayerTransform && !self.playing {
+            let (w, h) = (self.proj.width as f32, self.proj.height as f32);
+            let pv = self.panel().layer(self.layer).and_then(|l| l.pivot).unwrap_or((w / 2.0, h / 2.0));
+            let s = self.view.to_screen(vec2(pv.0, pv.1));
+            draw_circle_lines(s.x, s.y, 6.0, 1.5, C_ACCENT_HI);
+            draw_line(s.x - 9.0, s.y, s.x + 9.0, s.y, 1.2, C_ACCENT_HI);
+            draw_line(s.x, s.y - 9.0, s.x, s.y + 9.0, 1.2, C_ACCENT_HI);
         }
         // text being typed
         if let Some((pos, text)) = &self.text_edit {
@@ -402,10 +604,56 @@ impl App {
             match self.tool {
                 Tool::Hand => ui.want_cursor = miniquad::CursorIcon::Move,
                 Tool::Text => ui.want_cursor = miniquad::CursorIcon::Text,
-                Tool::Brush | Tool::Pencil | Tool::Eraser | Tool::Stencil | Tool::Stamp | Tool::Line | Tool::Rect | Tool::Ellipse | Tool::Polyline | Tool::Paint | Tool::PaintUnpainted | Tool::Unpaint | Tool::CloseGap | Tool::EditGradient | Tool::Dropper => {
+                Tool::Brush | Tool::Pencil | Tool::Eraser | Tool::Stencil | Tool::Line | Tool::Rect | Tool::Ellipse | Tool::Polyline | Tool::Paint | Tool::PaintUnpainted | Tool::Unpaint | Tool::CloseGap | Tool::EditGradient | Tool::Dropper => {
                     ui.want_cursor = miniquad::CursorIcon::Crosshair
                 }
                 _ => {}
+            }
+        }
+
+        // Space + middle-mouse drag up/down: smooth zoom in/out
+        if over && ui.active == 0 && self.space_down && inp.pressed[2] {
+            ui.active = id;
+            self.space_zoom = Some((inp.mouse, self.view.zoom));
+            self.space_used = true;
+            return;
+        }
+        if let Some((start, z0)) = self.space_zoom {
+            if inp.down[2] {
+                let dy = start.y - inp.mouse.y;
+                let target = (z0 * 1.01f32.powf(dy)).clamp(0.05, 16.0);
+                let f = target / self.view.zoom;
+                self.zoom_by(f, start);
+                ui.want_cursor = miniquad::CursorIcon::NSResize;
+            } else {
+                self.space_zoom = None;
+            }
+            return;
+        }
+
+        // Ctrl + Alt + left drag: rotate the view with the rotating disc
+        if over && ui.active == 0 && inp.ctrl && inp.alt && inp.pressed[0] {
+            ui.active = id;
+            let a = (inp.mouse - self.view.center).to_angle();
+            self.rot_drag = Some((a, self.view.rot));
+            ui.inp.pressed[0] = false;
+            return;
+        }
+        if let Some((a0, r0)) = self.rot_drag {
+            if self.tool != Tool::RotateView {
+                if inp.down[0] {
+                    let a = (inp.mouse - self.view.center).to_angle();
+                    let mut r = r0 + a - a0;
+                    if inp.shift {
+                        r = (r / (std::f32::consts::PI / 12.0)).round() * std::f32::consts::PI / 12.0;
+                    }
+                    self.view.rot = r;
+                    let rad = (area.w.min(area.h) * 0.32).max(60.0);
+                    draw_circle_lines(self.view.center.x, self.view.center.y, rad, 1.5, Color::new(0.25, 0.75, 0.95, 0.7));
+                } else {
+                    self.rot_drag = None;
+                }
+                return;
             }
         }
 
@@ -485,8 +733,27 @@ impl App {
             self.pause();
         }
 
-        // colour picking: Dropper, or Alt+click with a painting tool
-        if over && inp.pressed[0] && ui.active == 0 && (self.tool == Tool::Dropper || (inp.alt && self.tool.draws())) {
+        // O + click & drag in drawing space: quickly adjust selected drawing tool size
+        if over && ui.active == 0 && self.o_down && inp.pressed[0] {
+            let t = if self.tool.draws() { self.tool } else { Tool::Brush };
+            ui.active = id;
+            self.o_drag = Some((inp.mouse, self.props.size_of(t), t));
+            self.o_used = true;
+            return;
+        }
+        if let Some((p0, s0, t)) = self.o_drag {
+            if inp.down[0] {
+                let ns = (s0 + (inp.mouse.x - p0.x) * 0.35).clamp(1.0, 300.0).round();
+                self.props.size.insert(t, ns);
+            } else {
+                self.o_drag = None;
+            }
+            return;
+        }
+
+        // colour picking: Dropper tool (Alt+click with a drawing tool is handled inside the brush block
+        // so Alt+drag can also snap stroke endpoints to nearby artwork)
+        if over && inp.pressed[0] && ui.active == 0 && self.tool == Tool::Dropper {
             ui.active = id;
             self.pick_colour(cm);
             return;
@@ -524,19 +791,60 @@ impl App {
         if self.tool.draws() {
             if over && inp.pressed[0] && ui.active == 0 {
                 ui.active = id;
-                self.begin_stroke(cm, inp.pressure);
+                let mut start_cm = cm;
+                if inp.alt && !inp.shift {
+                    self.alt_dropper = Some((inp.mouse, cm));
+                    if let Some(sp) = self.snap_to_artwork(cm, None) {
+                        start_cm = sp;
+                    }
+                } else {
+                    self.alt_dropper = None;
+                }
+                self.begin_stroke(start_cm, inp.pressure);
             }
             if self.stroke.is_some() {
-                let mut pts: Vec<(Vec2, f32)> = inp.samples.iter().map(|s| (self.view.to_canvas(vec2(s.x, s.y)), s.pressure)).collect();
-                if pts.is_empty() || !inp.down[0] {
-                    pts.push((cm, inp.pressure));
+                if let Some((m0, _)) = self.alt_dropper {
+                    if inp.mouse.distance(m0) > 3.5 {
+                        self.alt_dropper = None;
+                    }
                 }
-                for (p, pr) in pts {
-                    self.stroke_to(p, pr);
-                }
-                self.flush_stroke();
                 if !inp.down[0] {
-                    self.end_stroke();
+                    if let Some((_, click_cm)) = self.alt_dropper.take() {
+                        self.cancel_stroke();
+                        self.pick_colour(click_cm);
+                        return;
+                    }
+                    let mut end_cm = cm;
+                    if inp.alt && !inp.shift {
+                        let orig_ref = self.stroke.as_ref().map(|s| s.orig.clone());
+                        if let Some(sp) = self.snap_to_artwork(cm, orig_ref.as_ref().map(|a| a.as_slice())) {
+                            end_cm = sp;
+                        }
+                    }
+                    if inp.shift {
+                        self.stroke_straight_to(end_cm, inp.pressure, inp.alt);
+                    } else if !self.stroke.as_ref().map(|s| s.straight).unwrap_or(false) {
+                        self.stroke_to(end_cm, inp.pressure);
+                    }
+                    self.flush_stroke();
+                    self.end_stroke(inp.ctrl);
+                } else if inp.shift {
+                    self.stroke_straight_to(cm, inp.pressure, inp.alt);
+                    self.flush_stroke();
+                } else {
+                    let mut pts: Vec<(Vec2, f32)> = inp.samples.iter().map(|s| (self.view.to_canvas(vec2(s.x, s.y)), s.pressure)).collect();
+                    if pts.is_empty() {
+                        pts.push((cm, inp.pressure));
+                    }
+                    // each sample of this frame stands for a share of the frame's time (Pencil speed)
+                    let dt = get_frame_time().max(1e-3) / pts.len() as f32;
+                    if let Some(st) = self.stroke.as_mut() {
+                        st.dt = dt;
+                    }
+                    for (p, pr) in pts {
+                        self.stroke_to(p, pr);
+                    }
+                    self.flush_stroke();
                 }
             }
             return;
@@ -605,6 +913,8 @@ impl App {
                 }
             }
             Tool::Line | Tool::Rect | Tool::Ellipse => {
+                // shape corners snap to alignment guides
+                let cm = self.snap_point_to_guides(cm);
                 if over && inp.pressed[0] && ui.active == 0 {
                     ui.active = id;
                     self.shape = Some((cm, cm));
@@ -660,10 +970,16 @@ impl App {
 
     // ------------------------------------------------------------ strokes
     fn begin_stroke(&mut self, c: Vec2, pressure: f32) {
+        // drawing near an alignment guide follows it
+        let c = if self.tool.draws() { self.snap_point_to_guides(c) } else { c };
         self.commit_pending();
-        self.checkpoint();
         let (sel, layer) = (self.sel, self.layer);
         let (w, h) = (self.proj.width, self.proj.height);
+        // a bitmap layer above 100 % density catches up with earlier changes first
+        if let Some(l) = self.proj.panel_mut(sel).and_then(|p| p.layer_mut(layer)) {
+            crate::hires::sync(l, w, h);
+        }
+        self.checkpoint();
         let Some(l) = self.proj.panel_mut(sel).and_then(|p| p.layer_mut(layer)) else { return };
         let orig = l.pixels.clone().unwrap_or_else(|| std::sync::Arc::new(vec![0u8; (w * h * 4) as usize]));
         l.pixels = Some(std::sync::Arc::new((*orig).clone()));
@@ -680,15 +996,26 @@ impl App {
             dirty: IRect::EMPTY,
             angle: 0.0,
             pts: vec![VPoint { x: c.x, y: c.y, p: pressure, hin: (0.0, 0.0), hout: (0.0, 0.0) }],
+            arc_s: 0.0,
+            straight: false,
+            speeds: vec![0.0],
+            dt: 1.0 / 60.0,
+            live: IRect::EMPTY,
+            id: new_id(),
+            brush_live: if self.tool == Tool::Brush {
+                let dual = self.brush.look.dual_on && (self.brush.look.textured || self.active_kind() == LayerKind::Bitmap);
+                Some(Box::new(crate::brush::LiveBrush::new(w, h, dual)))
+            } else {
+                None
+            },
         });
         // the first dab makes a dot on a simple click
-        self.dab_at(c, pressure, 0.0);
+        self.dab_at(c, pressure, 0.0, if self.tool == Tool::Pencil && self.props.texture > 0 { Some((0.0, 1.0, 0.0)) } else { None });
     }
 
     fn tip(&self) -> Tip {
         match self.tool {
             Tool::Pencil => Tip::Pencil,
-            Tool::Stamp => Tip::Stamp(self.props.stamp),
             Tool::Eraser => Tip::Round { hardness: 0.85 },
             _ => Tip::Round { hardness: self.props.hardness },
         }
@@ -698,10 +1025,10 @@ impl App {
         let size = self.props.size_of(self.tool);
         let p = pressure.clamp(0.0, 1.0);
         let f = if self.props.pressure_size {
+            let mn = self.props.min_size.clamp(0.05, 1.0);
             match self.tool {
-                Tool::Pencil => 0.55 + 0.45 * p,
-                Tool::Stamp => 0.6 + 0.4 * p,
-                _ => 0.12 + 0.88 * p,
+                Tool::Pencil => mn.max(0.45) + (1.0 - mn.max(0.45)) * p,
+                _ => mn + (1.0 - mn) * p,
             }
         } else {
             1.0
@@ -709,20 +1036,158 @@ impl App {
         (size / 2.0 * f).max(0.5)
     }
 
-    fn dab_at(&mut self, c: Vec2, pressure: f32, angle: f32) {
+    fn dab_at(&mut self, c: Vec2, pressure: f32, angle: f32, arc_dir: Option<(f32, f32, f32)>) {
+        // the Pencil redraws its whole line each frame (pencil_live); the Brush stamps (brush_live)
+        if matches!(self.tool, Tool::Pencil | Tool::Brush) {
+            return;
+        }
         let r = self.radius_for(pressure);
         let alpha = if self.props.pressure_opacity || self.tool == Tool::Pencil { (0.25 + 0.75 * pressure).min(1.0) } else { 1.0 };
         let tip = self.tip();
+        let tex = self.props.texture;
+        let ts = self.props.texture_scale;
+        let tst = self.props.texture_strength;
         let (w, h) = (self.proj.width, self.proj.height);
         if let Some(st) = &mut self.stroke {
-            let rect = raster::dab(&mut st.mask, w, h, c.x, c.y, r, alpha, tip, angle);
+            let rect = raster::dab_tex(&mut st.mask, w, h, c.x, c.y, r, alpha, tip, angle, tex, ts, tst, arc_dir);
             st.dirty = st.dirty.union(&rect);
         }
     }
 
-    fn stroke_to(&mut self, p: Vec2, pressure: f32) {
-        let smoothing = if self.tool == Tool::Stamp { 0.0 } else { self.props.smoothing };
+    /// Snap `c` to nearby existing artwork (vector endpoints/vertices or non-transparent pixels).
+    fn snap_to_artwork(&self, c: Vec2, orig_px: Option<&[u8]>) -> Option<Vec2> {
+        let tol = (16.0 / self.view.zoom.max(0.1)).max(8.0);
+        let tol2 = tol * tol;
+        let mut best: Option<(f32, Vec2)> = None;
+        for s in self.layer_strokes().iter() {
+            if matches!(s.kind, StrokeKind::Fill | StrokeKind::Gap) {
+                continue;
+            }
+            for p in &s.points {
+                let v = vec2(p.x, p.y);
+                let d2 = v.distance_squared(c);
+                if d2 <= tol2 && best.map(|b| d2 < b.0).unwrap_or(true) {
+                    best = Some((d2, v));
+                }
+            }
+            for (x, y, _) in vector::flatten(s) {
+                let v = vec2(x, y);
+                let d2 = v.distance_squared(c);
+                if d2 <= tol2 && best.map(|b| d2 < b.0).unwrap_or(true) {
+                    best = Some((d2, v));
+                }
+            }
+        }
+        if best.is_some() {
+            return best.map(|b| b.1);
+        }
+        let (w, h) = (self.proj.width as i32, self.proj.height as i32);
+        let px_opt = orig_px.or_else(|| self.panel().layer(self.layer).and_then(|l| l.pixels.as_deref().map(|v| v.as_slice())));
+        if let Some(px) = px_opt {
+            let r = tol.ceil() as i32;
+            let cx = c.x.round() as i32;
+            let cy = c.y.round() as i32;
+            for y in (cy - r).max(0)..=(cy + r).min(h - 1) {
+                for x in (cx - r).max(0)..=(cx + r).min(w - 1) {
+                    let a = px[((y * w + x) * 4 + 3) as usize];
+                    if a > 24 {
+                        let v = vec2(x as f32 + 0.5, y as f32 + 0.5);
+                        let d2 = v.distance_squared(c);
+                        if d2 <= tol2 && best.map(|b| d2 < b.0).unwrap_or(true) {
+                            best = Some((d2, v));
+                        }
+                    }
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    fn clear_stroke_preview(&mut self) {
+        let (w, h) = (self.proj.width, self.proj.height);
+        let Some(st) = self.stroke.as_mut() else { return };
+        st.mask.fill(0);
+        if let Some(l) = self.proj.panel_mut(st.panel).and_then(|p| p.layer_mut(st.layer)) {
+            l.pixels = Some(std::sync::Arc::new((*st.orig).clone()));
+            if let Some(t) = self.tex.get(l, w, h) {
+                let bytes = self.tex.upload_bytes(&st.orig);
+                t.update_from_bytes(w, h, &bytes);
+                if self.tex.mipmaps {
+                    self.tex.refresh_mipmaps(&t);
+                }
+            }
+        }
+    }
+
+    fn cancel_stroke(&mut self) {
+        self.clear_stroke_preview();
+        self.stroke = None;
+    }
+
+    fn stroke_straight_to(&mut self, p: Vec2, pressure: f32, hv: bool) {
+        self.clear_stroke_preview();
+        if let Some(lb) = self.stroke.as_mut().and_then(|s| s.brush_live.as_mut()) {
+            lb.reset();
+        }
         let Some(st) = &mut self.stroke else { return };
+        let p0 = st.pts[0];
+        let a = vec2(p0.x, p0.y);
+        let end = if hv {
+            if (p.x - a.x).abs() >= (p.y - a.y).abs() { vec2(p.x, a.y) } else { vec2(a.x, p.y) }
+        } else {
+            p
+        };
+        st.pts.truncate(1);
+        st.pts.push(VPoint { x: end.x, y: end.y, p: pressure, hin: (0.0, 0.0), hout: (0.0, 0.0) });
+        st.speeds.truncate(1);
+        st.speeds.push(0.0);
+        st.last = end;
+        st.smooth = end;
+        st.last_p = pressure;
+        st.carry = 0.0;
+        st.arc_s = 0.0;
+        st.straight = true;
+        let d = end - a;
+        let len = d.length();
+        let pencil_tex = self.tool == Tool::Pencil && self.props.texture > 0;
+        if len < 0.01 {
+            self.dab_at(a, p0.p, 0.0, if pencil_tex { Some((0.0, 1.0, 0.0)) } else { None });
+            return;
+        }
+        let dir = d / len;
+        let mut t = 0.0f32;
+        let mut dabs = vec![];
+        while t <= len {
+            let k = t / len;
+            let pr = p0.p + (pressure - p0.p) * k;
+            dabs.push((a + dir * t, pr, t));
+            let r = self.radius_for(pr);
+            let spacing = match self.tool {
+                Tool::Pencil => (r * 0.3).max(0.35),
+                _ => (r * 0.15).max(0.35),
+            };
+            t += spacing;
+        }
+        dabs.push((end, pressure, len));
+        for (q, pr, s) in dabs {
+            let ad = if pencil_tex { Some((s, dir.x, dir.y)) } else { None };
+            self.dab_at(q, pr, 0.0, ad);
+        }
+    }
+
+    fn stroke_to(&mut self, p: Vec2, pressure: f32) {
+        let p = if self.tool.draws() { self.snap_point_to_guides(p) } else { p };
+        // the Pencil's Centerline Smoothing (0..100) works like the other tools' smoothing
+        let smoothing = match self.tool {
+            Tool::Pencil => self.pencil.center / 100.0,
+            Tool::Brush => self.brush.look.center / 100.0,
+            _ => self.props.smoothing,
+        };
+        let Some(st) = &mut self.stroke else { return };
+        if st.straight {
+            // transitioned out of Shift mid-stroke: continue from the current endpoint
+            st.straight = false;
+        }
         st.smooth += (p - st.smooth) * (1.0 - smoothing * 0.85);
         let target = st.smooth;
         let from = st.last;
@@ -735,15 +1200,15 @@ impl App {
         }
         let dir = d / len;
         let angle = dir.y.atan2(dir.x) + std::f32::consts::FRAC_PI_2;
+        let arc0 = st.arc_s;
         let mut t = st.carry;
         let mut dabs = vec![];
         while t <= len {
             let k = t / len;
             let pr = p0 + (pressure - p0) * k;
-            dabs.push((from + dir * t, pr));
+            dabs.push((from + dir * t, pr, arc0 + t));
             let r = self.radius_for(pr);
             let spacing = match self.tool {
-                Tool::Stamp => (r * 2.0 * self.props.stamp_spacing).max(2.0),
                 Tool::Pencil => (r * 0.3).max(0.35),
                 _ => (r * 0.15).max(0.35),
             };
@@ -751,25 +1216,37 @@ impl App {
         }
         if let Some(st) = &mut self.stroke {
             st.carry = t - len;
+            st.arc_s = arc0 + len;
             st.last = target;
             st.last_p = pressure;
             st.angle = angle;
             st.pts.push(VPoint { x: target.x, y: target.y, p: pressure, hin: (0.0, 0.0), hout: (0.0, 0.0) });
+            let v = len / st.dt.max(1e-4);
+            st.speeds.push(v);
         }
-        for (q, pr) in dabs {
-            self.dab_at(q, pr, if self.tool == Tool::Stamp { angle } else { 0.0 });
+        let pencil_tex = self.tool == Tool::Pencil && self.props.texture > 0;
+        for (q, pr, s) in dabs {
+            let ad = if pencil_tex { Some((s, dir.x, dir.y)) } else { None };
+            self.dab_at(q, pr, 0.0, ad);
         }
     }
 
     /// Recompose the touched area of the layer and upload just that part to the GPU.
     fn flush_stroke(&mut self) {
+        if self.tool == Tool::Pencil {
+            self.pencil_live();
+        }
+        if self.tool == Tool::Brush {
+            self.brush_live();
+        }
         let (w, h) = (self.proj.width, self.proj.height);
         let mode = match self.tool {
             Tool::Eraser => StrokeMode::Erase,
             Tool::Stencil => StrokeMode::Stencil,
+            Tool::Brush if self.brush.stencil => StrokeMode::Stencil,
             _ => StrokeMode::Paint,
         };
-        let (color, opacity) = (self.color, self.props.opacity);
+        let (color, opacity) = (self.color, if self.tool == Tool::Pencil { self.pencil.max_opacity } else { self.props.opacity });
         let Some(st) = self.stroke.take() else { return };
         let rect = st.dirty.clamp(w, h);
         if !rect.is_empty() {
@@ -786,8 +1263,12 @@ impl App {
                         let s = ((y as u32 * w + rect.x0 as u32) * 4) as usize;
                         bytes.extend_from_slice(&px[s..s + rect.w() as usize * 4]);
                     }
+                    let bytes = self.tex.upload_bytes(&bytes);
                     let img = Image { bytes, width: rect.w() as u16, height: rect.h() as u16 };
                     t.update_part(&img, rect.x0, rect.y0, rect.w(), rect.h());
+                    if self.tex.mipmaps {
+                        self.tex.refresh_mipmaps(&t);
+                    }
                 }
             }
         }
@@ -803,7 +1284,6 @@ impl App {
             Tool::Pencil => StrokeKind::Pencil,
             Tool::Eraser => StrokeKind::Eraser,
             Tool::Stencil => StrokeKind::Stencil,
-            Tool::Stamp => StrokeKind::Stamp(crate::raster::StampShape::ALL.iter().position(|s| *s == self.props.stamp).unwrap_or(0) as u8),
             _ => StrokeKind::Shape,
         };
         VStroke {
@@ -822,12 +1302,43 @@ impl App {
             cap_end: Cap::Round,
             points,
             fill: None,
+            texture: self.props.texture,
+            texture_scale: self.props.texture_scale,
+            texture_strength: self.props.texture_strength,
+            pen: None,
+            speeds: vec![],
+            join: Join::Round,
+            brush: None,
+            repaint: false,
         }
+        .with_pencil(self)
+        .with_brush(self)
     }
 
-    fn end_stroke(&mut self) {
+    fn end_stroke(&mut self, close: bool) {
+        if close && self.stroke.as_ref().map(|s| s.pts.len() >= 3).unwrap_or(false) {
+            let p0 = self.stroke.as_ref().unwrap().pts[0];
+            self.stroke_to(vec2(p0.x, p0.y), p0.p);
+            self.flush_stroke();
+        }
+        if self.tool == Tool::Pencil {
+            if let Some(st) = self.stroke.take() {
+                self.finish_pencil(st, close);
+            }
+            return;
+        }
+        if self.tool == Tool::Brush {
+            if let Some(st) = self.stroke.take() {
+                self.finish_brush(st, close);
+            }
+            return;
+        }
         if let Some(st) = self.stroke.take() {
-            let rec = self.new_vstroke(st.pts.clone());
+            let mut rec = self.new_vstroke(st.pts.clone());
+            if close && rec.points.len() >= 3 {
+                rec.closed = true;
+            }
+            let (w, h) = (self.proj.width, self.proj.height);
             if let Some(l) = self.proj.panel_mut(st.panel).and_then(|p| p.layer_mut(st.layer)) {
                 // on vector layers the line stays editable; bitmap layers keep only the pixels
                 if l.kind == LayerKind::Vector {
@@ -835,6 +1346,9 @@ impl App {
                         l.base = if st.orig.chunks_exact(4).any(|c| c[3] != 0) { Some(st.orig.clone()) } else { None };
                     }
                     std::sync::Arc::make_mut(&mut l.strokes).push(rec);
+                } else {
+                    // bitmap layers above 100 % also get the stroke at full density
+                    crate::hires::add_stroke(l, w, h, &rec);
                 }
                 // a new version so thumbnails, onion skin and saving see the finished stroke
                 let nv = new_version();
@@ -869,7 +1383,7 @@ impl App {
         let gaps = self.panel().layer(layer).map(|l| vector::gaps_of(&l.strokes)).unwrap_or_default();
         // what decides the zone: the layer's own lines (always on vector layers), or every visible layer
         let reference = if kind == LayerKind::Bitmap && self.props.sample_all && mode == 0 { raster::composite(self.panel(), w, h, None) } else { vector::with_gaps(&own, w, h, &gaps) };
-        let tol = self.props.tolerance as u8;
+        let tol = if kind == LayerKind::Bitmap { self.props.paint_tol } else { self.props.tolerance as u8 };
         let grad = if self.swatch > 0 && mode != 2 {
             raster::zone(&reference, w, h, sx, sy, tol).map(|(_, r)| {
                 let cy = (r.y0 + r.y1) as f32 / 2.0;
@@ -919,8 +1433,9 @@ impl App {
             _ => FillMode::Paint,
         };
         let opacity = self.props.opacity;
+        let opts = raster::BitmapFillOpts { alpha: self.props.paint_alpha, tolerance: self.props.paint_tol, overlap: self.props.paint_overlap, antialiasing: self.props.paint_aa };
         let Some(px) = self.layer_pixels_mut(sel, layer) else { return Err("") };
-        match raster::fill(px, &reference, w, h, sx, sy, &shade, opacity, tol, spec.gap, fmode) {
+        match raster::fill_bitmap(px, &reference, w, h, sx, sy, &shade, opacity, opts, spec.gap, fmode) {
             Some(_) => Ok(()),
             None => Err(if mode == 1 { "That area is already painted" } else { "Nothing to paint there" }),
         }
@@ -959,7 +1474,7 @@ impl App {
         } else {
             self.panel().layer(self.layer).and_then(|l| l.pixels.as_ref().map(|p| (**p).clone())).unwrap_or_else(|| vec![0; (w * h * 4) as usize])
         };
-        let tol = self.props.tolerance as u8;
+        let tol = if kind == LayerKind::Bitmap { self.props.paint_tol } else { self.props.tolerance as u8 };
         let mut covered = vec![false; (w * h) as usize];
         let mut seeds = vec![];
         let step = 3;
@@ -1166,6 +1681,9 @@ impl App {
             return;
         }
         let vector_layer = l.kind == LayerKind::Vector;
+        if !vector_layer {
+            crate::hires::sync(l, w, h);
+        }
         if vector_layer && l.strokes.is_empty() {
             l.base = l.pixels.clone();
         }
@@ -1175,6 +1693,8 @@ impl App {
         // bitmap layers keep only the pixels
         if vector_layer {
             std::sync::Arc::make_mut(&mut l.strokes).push(rec);
+        } else {
+            crate::hires::add_stroke(l, w, h, &rec);
         }
         l.version = new_version();
     }
@@ -1214,53 +1734,160 @@ impl App {
 
     // ------------------------------------------------------------ selections
     fn selection_input(&mut self, ui: &mut Ui, over: bool, cm: Vec2) {
+        // alignment guides move with the Select and Layer Transform tools
+        if matches!(self.tool, Tool::Select | Tool::SelectColour | Tool::LayerTransform) && self.guide_input(ui, over, cm) {
+            return;
+        }
+        // right-click: Convert, Flatten, Group and Transform for the selection
+        if over && ui.inp.pressed[1] && ui.active == 0 && matches!(self.tool, Tool::Select | Tool::SelectColour | Tool::Cutter) {
+            use crate::commands::Cmd;
+            ui.inp.pressed[1] = false;
+            self.ctx_menu = Some((
+                ui.inp.mouse,
+                vec![
+                    ("Convert > Pencil Lines to Brush Strokes".into(), Cmd::ConvertStrokes(true)),
+                    ("Convert > Brush Strokes to Pencil Lines".into(), Cmd::ConvertStrokes(false)),
+                    ("Flatten (Alt+Shift+F)".into(), Cmd::Flatten),
+                    ("Group Drawing Selection".into(), Cmd::GroupDrawing),
+                    ("Ungroup Drawings".into(), Cmd::UngroupDrawing),
+                    ("Rotate 90 CW".into(), Cmd::TransformSel(0)),
+                    ("Rotate 90 CCW".into(), Cmd::TransformSel(1)),
+                    ("Rotate 180".into(), Cmd::TransformSel(2)),
+                    ("Flip Horizontal (Alt+H)".into(), Cmd::TransformSel(3)),
+                    ("Flip Vertical (Alt+V)".into(), Cmd::TransformSel(4)),
+                ],
+            ));
+            return;
+        }
         let inp = ui.inp.clone();
         let id = hid("stage");
         if over && inp.pressed[0] && ui.active == 0 {
             ui.active = id;
+            let mut prev_ids: Vec<Id> = vec![];
+            let mut prev_cut: Option<(Vec<u8>, IRect)> = None;
+            let mut prev_all = false;
+            let mut prev_outlines: Vec<Vec<Vec2>> = vec![];
             // existing floating selection: transform it
             if let Some(f) = &self.floating {
+                let (show_t, show_r, show_s) = self.lt_shows();
                 let c = self.corners_of(&f.m, f.w as f32, f.h as f32);
                 let (rh, _) = self.rotate_handle(&c);
                 let m = inp.mouse;
                 let mut handle = None;
-                if rh.distance(m) < 9.0 {
+                let mut skew_drag = false;
+                let sel_tools = matches!(self.tool, Tool::Select | Tool::SelectColour | Tool::Cutter);
+                // the pivot point (Select tools): drag it to turn and flip around another place
+                if sel_tools && self.sel_pivot_screen().map(|p| p.distance(m) < 7.0).unwrap_or(false) {
+                    handle = Some(Handle::Pivot);
+                }
+                if handle.is_none() && show_r && !sel_tools && rh.distance(m) < 9.0 {
                     handle = Some(Handle::Rotate);
                 }
-                for i in 0..4 {
-                    if handle.is_none() && c[i].distance(m) < 8.0 {
-                        handle = Some(Handle::Corner(i));
+                // Select tools: rotate by dragging just outside a corner of the box (no circle handle)
+                if handle.is_none() && show_r && sel_tools && !poly_contains(m, &c) && c.iter().any(|p| (9.0..24.0).contains(&p.distance(m))) {
+                    handle = Some(Handle::Rotate);
+                }
+                if show_s && handle.is_none() {
+                    for i in 0..4 {
+                        if handle.is_none() && c[i].distance(m) < 8.0 {
+                            handle = Some(Handle::Corner(i));
+                        }
+                    }
+                    for i in 0..4 {
+                        if handle.is_none() && ((c[i] + c[(i + 1) % 4]) / 2.0).distance(m) < 7.0 {
+                            handle = Some(Handle::Side(i));
+                        }
+                    }
+                    // Select tools: drag a side of the box (away from its handles) to skew
+                    if sel_tools && handle.is_none() {
+                        for i in 0..4 {
+                            let (a, b) = (c[i], c[(i + 1) % 4]);
+                            let ab = b - a;
+                            let t = ((m - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                            let near = (a + ab * t).distance(m) < 5.0;
+                            if handle.is_none() && near && t > 0.12 && t < 0.88 && (t - 0.5).abs() > 0.08 {
+                                handle = Some(Handle::Side(i));
+                                skew_drag = true;
+                            }
+                        }
                     }
                 }
-                for i in 0..4 {
-                    if handle.is_none() && ((c[i] + c[(i + 1) % 4]) / 2.0).distance(m) < 7.0 {
-                        handle = Some(Handle::Side(i));
+                let select_tool = matches!(self.tool, Tool::Select | Tool::SelectColour | Tool::Cutter);
+                let lt_tool = self.tool == Tool::LayerTransform;
+                // Ctrl adds to the selection and Shift+Alt takes out of it: those clicks don't drag
+                // (Cutter: Shift adds another part to the cut, Ctrl cuts all visible layers)
+                let modifier = select_tool && ((inp.ctrl && self.tool != Tool::Cutter) || (inp.shift && inp.alt) || (self.tool == Tool::Cutter && (inp.shift || inp.ctrl)));
+                if handle.is_none() && poly_contains(m, &c) && !modifier && show_t {
+                    // Easy Drag off: only the selected artwork itself drags the selection
+                    let easy = if lt_tool { self.lt.easy_drag } else if select_tool { self.props.easy_drag } else { true };
+                    if easy || self.on_selected_art(m) {
+                        handle = Some(Handle::Move);
                     }
-                }
-                if handle.is_none() && poly_contains(m, &c) {
-                    handle = Some(Handle::Move);
                 }
                 if let Some(hd) = handle {
-                    self.xform = Some(XformDrag { handle: hd, m0: f.m, start: cm, skew: inp.ctrl });
+                    self.xform = Some(XformDrag { handle: hd, m0: f.m, start: cm, skew: skew_drag || (inp.ctrl && matches!(hd, Handle::Side(_))), from_pivot: inp.alt });
                     return;
+                }
+                prev_ids = self.selected_ids();
+                // the cut being taken from with Shift+Alt (only while it hasn't moved)
+                if self.tool == Tool::Cutter && f.m == f.orig_m {
+                    prev_cut = self.cut_mask.clone();
+                    prev_all = !f.others.is_empty();
+                    prev_outlines = self.cut_outlines.clone();
                 }
                 self.commit_floating();
             }
+            let mode = if inp.shift && inp.alt {
+                crate::selecttool::SelMode::Remove
+            } else if inp.ctrl {
+                crate::selecttool::SelMode::Add
+            } else {
+                crate::selecttool::SelMode::Replace
+            };
             match self.tool {
-                Tool::Select => self.marquee = Some((cm, cm)),
-                Tool::Cutter => self.lasso = vec![cm],
+                Tool::Select => {
+                    // Selection Mode; Alt uses the other one for this selection
+                    let lasso = !self.props.select_marquee ^ (inp.alt && !inp.shift);
+                    self.sel_press = Some(crate::selecttool::SelPress { start: cm, screen: inp.mouse, mode, prev: prev_ids, lasso });
+                    if lasso {
+                        self.lasso = vec![cm];
+                    } else {
+                        self.marquee = Some((cm, cm));
+                    }
+                }
+                Tool::Cutter => {
+                    // Selection Mode; Alt uses the other one; Shift+Alt takes an area out of the cut
+                    // Shift adds another part to the cut; Ctrl cuts from all visible layers
+                    let remove = inp.shift && inp.alt;
+                    let add = inp.shift && !inp.alt;
+                    let lasso = !self.props.cutter_marquee ^ (inp.alt && !inp.shift);
+                    self.cut_press = Some(crate::cutter::CutPress { start: cm, screen: inp.mouse, t0: get_time(), remove, add, all: inp.ctrl || ((add || remove) && prev_all), lasso, prev: prev_cut, outlines: prev_outlines });
+                    if lasso {
+                        self.lasso = vec![cm];
+                    } else {
+                        self.marquee = Some((cm, cm));
+                    }
+                }
                 Tool::SelectColour => {
-                    let (w, h) = (self.proj.width, self.proj.height);
-                    let px = self.panel().layer(self.layer).and_then(|l| l.pixels.clone());
-                    if let Some(px) = px {
-                        let (mask, rect) = raster::colour_mask(&px, w, h, cm.x.floor() as i32, cm.y.floor() as i32, self.props.tolerance as u8);
-                        self.lift(&mask, rect);
+                    if self.active_is_vector() && !self.layer_strokes().is_empty() {
+                        // every line and paint area of the clicked colour
+                        let ids = self.strokes_of_colour(cm);
+                        self.apply_selection(ids, mode, &prev_ids, true);
+                    } else {
+                        let (w, h) = (self.proj.width, self.proj.height);
+                        let px = self.panel().layer(self.layer).and_then(|l| l.pixels.clone());
+                        if let Some(px) = px {
+                            let (mask, rect) = raster::colour_mask(&px, w, h, cm.x.floor() as i32, cm.y.floor() as i32, self.props.tolerance as u8);
+                            self.lift(&mask, rect);
+                        }
                     }
                 }
                 Tool::LayerTransform => {
                     self.lift_all();
-                    if let Some(f) = &self.floating {
-                        self.xform = Some(XformDrag { handle: Handle::Move, m0: f.m, start: cm, skew: false });
+                    if self.floating.is_some() && self.lt.show_translate && (self.lt.easy_drag || self.on_selected_art(inp.mouse)) {
+                        if let Some(f) = &self.floating {
+                            self.xform = Some(XformDrag { handle: Handle::Move, m0: f.m, start: cm, skew: false, from_pivot: false });
+                        }
                     }
                 }
                 _ => {}
@@ -1270,14 +1897,31 @@ impl App {
         if ui.active != id {
             return;
         }
-        if let Some(xf) = &self.xform {
+        if let Some(xf) = self.xform.clone() {
             if inp.down[0] {
-                let nm = self.xform_matrix(xf, cm, inp.shift);
+                if xf.handle == Handle::Pivot {
+                    // the pivot point moves (kept in the selection's own pixels)
+                    if let Some(f) = &mut self.floating {
+                        if let Some(inv) = f.m.inverse() {
+                            f.pivot = Some(inv.apply(cm.x, cm.y));
+                        }
+                    }
+                    return;
+                }
+                let mut nm = self.xform_matrix(&xf, cm, inp.shift);
+                if self.tool == Tool::LayerTransform && self.lt.snapping && xf.handle == Handle::Move {
+                    nm = self.lt_snap(nm);
+                }
+                // moving: the selection's sides or centre snap to nearby alignment guides
+                if xf.handle == Handle::Move && matches!(self.tool, Tool::Select | Tool::SelectColour | Tool::Cutter | Tool::LayerTransform) {
+                    nm = self.snap_box_to_guides(nm);
+                }
                 if let Some(f) = &mut self.floating {
                     f.m = nm;
                 }
             } else {
                 self.xform = None;
+                self.lt.snap_cache = None;
                 self.touch();
             }
             return;
@@ -1289,7 +1933,21 @@ impl App {
                 self.marquee = None;
                 let (w, h) = (self.proj.width, self.proj.height);
                 let r = IRect::new(a.x.min(cm.x).floor() as i32, a.y.min(cm.y).floor() as i32, a.x.max(cm.x).ceil() as i32, a.y.max(cm.y).ceil() as i32).clamp(w, h);
+                if let Some(cp) = self.cut_press.take() {
+                    self.finish_cut(cp, Some(r), None);
+                    return;
+                }
+                if let Some(sp) = self.sel_press.take() {
+                    if self.finish_select(sp, inp.mouse, Some(r), None) {
+                        return;
+                    }
+                }
                 if r.w() > 1 && r.h() > 1 {
+                    // editable lines: whole lines the box touches (or only those inside)
+                    if let Some((mask, b)) = self.marquee_mask(r) {
+                        self.lift(&mask, b);
+                        return;
+                    }
                     let mut mask = vec![0u8; (w * h) as usize];
                     for y in r.y0..r.y1 {
                         for x in r.x0..r.x1 {
@@ -1307,8 +1965,20 @@ impl App {
                     self.lasso.push(cm);
                 }
             } else {
-                let pts: Vec<(f32, f32)> = self.lasso.iter().map(|p| (p.x, p.y)).collect();
+                let mut pts: Vec<(f32, f32)> = self.lasso.iter().map(|p| (p.x, p.y)).collect();
                 self.lasso.clear();
+                if let Some(cp) = self.cut_press.take() {
+                    if pts.last().map(|l| vec2(l.0, l.1).distance(cm) > 0.5).unwrap_or(true) {
+                        pts.push((cm.x, cm.y));
+                    }
+                    self.finish_cut(cp, None, Some(pts));
+                    return;
+                }
+                if let Some(sp) = self.sel_press.take() {
+                    if self.finish_select(sp, inp.mouse, None, Some(pts.clone())) {
+                        return;
+                    }
+                }
                 if pts.len() >= 3 {
                     let (w, h) = (self.proj.width, self.proj.height);
                     let mut mask = vec![0u8; (w * h) as usize];
@@ -1327,11 +1997,14 @@ impl App {
         let lc = inv.apply(cur.x, cur.y);
         let ls = inv.apply(xf.start.x, xf.start.y);
         let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
+        // the pivot point (Alt scales from it; rotation turns around it)
+        let pv = f.pivot.unwrap_or((w / 2.0, h / 2.0));
         let nz = |v: f32| if v.abs() < 0.02 { 0.02f32.copysign(if v == 0.0 { 1.0 } else { v }) } else { v };
         match xf.handle {
+            Handle::Pivot => m0,
             Handle::Move => m0.then(&Affine::translate(cur.x - xf.start.x, cur.y - xf.start.y)),
             Handle::Corner(i) => {
-                let o = corners[(i + 2) % 4];
+                let o = if xf.from_pivot { pv } else { corners[(i + 2) % 4] };
                 let c = corners[i];
                 let mut sx = nz((lc.0 - o.0) / (c.0 - o.0));
                 let mut sy = nz((lc.1 - o.1) / (c.1 - o.1));
@@ -1358,19 +2031,19 @@ impl App {
                         Affine::translate(-ox, 0.0).then(&Affine::skew(0.0, ky)).then(&Affine::translate(ox, 0.0)).then(&m0)
                     }
                 } else if horizontal_side {
-                    let oy = if i == 0 { h } else { 0.0 };
+                    let oy = if xf.from_pivot { pv.1 } else if i == 0 { h } else { 0.0 };
                     let sy = if i == 0 { 0.0 } else { h };
                     let s = nz((lc.1 - oy) / (sy - oy));
                     Affine::translate(0.0, -oy).then(&Affine::scale(1.0, s)).then(&Affine::translate(0.0, oy)).then(&m0)
                 } else {
-                    let ox = if i == 3 { w } else { 0.0 };
+                    let ox = if xf.from_pivot { pv.0 } else if i == 3 { w } else { 0.0 };
                     let sx = if i == 3 { 0.0 } else { w };
                     let s = nz((lc.0 - ox) / (sx - ox));
                     Affine::translate(-ox, 0.0).then(&Affine::scale(s, 1.0)).then(&Affine::translate(ox, 0.0)).then(&m0)
                 }
             }
             Handle::Rotate => {
-                let (cx, cy) = m0.apply(w / 2.0, h / 2.0);
+                let (cx, cy) = m0.apply(pv.0, pv.1);
                 let c = vec2(cx, cy);
                 let mut a = (cur - c).to_angle() - (xf.start - c).to_angle();
                 if shift {
@@ -1410,7 +2083,7 @@ impl App {
         let fpx = raster::lift(lp, w, mask, rect);
         let tex = Texture2D::from_rgba8(rect.w() as u16, rect.h() as u16, &fpx);
         let m = Affine::translate(rect.x0 as f32, rect.y0 as f32);
-        self.floating = Some(Floating { px: fpx, w: rect.w() as u32, h: rect.h() as u32, m, orig_m: m, tex, panel: sel, layer });
+        self.floating = Some(Floating { px: fpx, w: rect.w() as u32, h: rect.h() as u32, m, orig_m: m, tex, panel: sel, layer, strokes: vec![], scene_wide: false, others: vec![], pivot: None, multi: self.multi_targets() });
         self.touch();
     }
 
@@ -1427,12 +2100,101 @@ impl App {
 
     pub fn commit_floating(&mut self) {
         self.xform = None;
+        self.cut_outlines.clear();
+        let restore = self.cut_restore.take();
         let Some(f) = self.floating.take() else { return };
+        // a vector cut put back where it was: the lines it split become whole lines again
+        if let Some((panel, layer, before, ids)) = restore {
+            let same: Vec<Id> = f.strokes.iter().map(|x| x.1.id).collect();
+            if f.m == f.orig_m && panel == f.panel && layer == f.layer && same == ids && !f.scene_wide {
+                if let Some(l) = self.proj.panel_mut(panel).and_then(|p| p.layer_mut(layer)) {
+                    l.strokes = before;
+                }
+                self.redraw_layer(panel, layer);
+                self.touch();
+                return;
+            }
+        }
         let (w, h) = (self.proj.width, self.proj.height);
+        if f.scene_wide {
+            self.apply_scene_wide(&f);
+        }
+        // several panels selected: the same change on their same-named layer
+        if !f.multi.is_empty() {
+            self.apply_multi(&f, false);
+        }
+        if !f.strokes.is_empty() {
+            // selected lines go back as editable lines, moved by the transform
+            self.commit_vector_floating(f);
+            self.touch();
+            return;
+        }
         if let Some(px) = self.layer_pixels_mut(f.panel, f.layer) {
             raster::draw_affine(px, w, h, &f.px, f.w, f.h, &f.m);
         }
+        for (id, opx, _) in &f.others {
+            if let Some(px) = self.layer_pixels_mut(f.panel, *id) {
+                raster::draw_affine(px, w, h, opx, f.w, f.h, &f.m);
+            }
+        }
         self.touch();
+    }
+
+    /// Cutter with Ctrl: cut the masked artwork out of every visible, unlocked layer of the panel
+    /// (the current layer leads; the others move with it). Returns how many layers were cut.
+    pub fn lift_visible(&mut self, mask: &[u8], rect: IRect) -> usize {
+        let (w, h) = (self.proj.width, self.proj.height);
+        let rect = rect.clamp(w, h);
+        if rect.is_empty() {
+            return 0;
+        }
+        let p = self.panel();
+        let has_art = |l: &Layer| {
+            let Some(px) = &l.pixels else { return false };
+            for y in rect.y0..rect.y1 {
+                for x in rect.x0..rect.x1 {
+                    let i = (y as u32 * w + x as u32) as usize;
+                    if mask[i] > 0 && px[i * 4 + 3] > 0 {
+                        return true;
+                    }
+                }
+            }
+            false
+        };
+        let mut ids: Vec<Id> = p.render_stack().iter().map(|(li, _)| &p.layers[*li]).filter(|l| !l.locked && has_art(l)).map(|l| l.id).collect();
+        if ids.is_empty() {
+            self.say("Nothing to cut there on the visible layers");
+            return 0;
+        }
+        // the current layer leads when it has artwork there
+        if let Some(k) = ids.iter().position(|i| *i == self.layer) {
+            let id = ids.remove(k);
+            ids.insert(0, id);
+        }
+        self.checkpoint();
+        let sel = self.sel;
+        let mut lifted: Vec<(Id, Vec<u8>)> = vec![];
+        for id in &ids {
+            if let Some(lp) = self.layer_pixels_mut(sel, *id) {
+                lifted.push((*id, raster::lift(lp, w, mask, rect)));
+            }
+        }
+        if lifted.is_empty() {
+            return 0;
+        }
+        let (fw, fh) = (rect.w() as u32, rect.h() as u32);
+        let (layer, fpx) = lifted.remove(0);
+        let tex = Texture2D::from_rgba8(fw as u16, fh as u16, &fpx);
+        let others = lifted.into_iter().map(|(id, px)| {
+            let t = Texture2D::from_rgba8(fw as u16, fh as u16, &px);
+            (id, px, t)
+        }).collect::<Vec<_>>();
+        let n = others.len() + 1;
+        let m = Affine::translate(rect.x0 as f32, rect.y0 as f32);
+        self.floating = Some(Floating { px: fpx, w: fw, h: fh, m, orig_m: m, tex, panel: sel, layer, strokes: vec![], scene_wide: false, others, pivot: None, multi: vec![] });
+        self.touch();
+        self.say(format!("Cut from {n} visible layer{}", if n == 1 { "" } else { "s" }));
+        n
     }
 
     // ------------------------------------------------------------ status bar
@@ -1443,6 +2205,10 @@ impl App {
         let b = |x: f32| Rect::new(x, r.y + 1.0, 22.0, 20.0);
         if ui.icon_button("st_safe", b(x), Icon::Safe, "Show safe areas", self.safe_area) {
             self.safe_area = !self.safe_area;
+        }
+        x += 24.0;
+        if ui.icon_button("st_light", b(x), Icon::LightTable, "Light Table: show the other layers washed out (Shift+L)", self.light_table) {
+            self.run(crate::commands::Cmd::ToggleLightTable);
         }
         x += 24.0;
         if ui.icon_button("st_onion", b(x), Icon::Onion, "Onion skin: see the panels before (red) and after (green)", self.onion) {
@@ -1469,6 +2235,16 @@ impl App {
             self.run(crate::commands::Cmd::ZoomIn);
         }
         x += 30.0;
+        if self.prefs.on(crate::prefs::Pref::ZoomSlider) {
+            // zoom slider (Preferences > Camera and Stage)
+            let mut lz = self.view.zoom.ln();
+            if ui.slider("st_zoom_slider", Rect::new(x, r.y + 2.0, 120.0, 18.0), &mut lz, (0.05f32).ln(), (16.0f32).ln()) {
+                let c = self.view.center;
+                let f = lz.exp() / self.view.zoom;
+                self.zoom_by(f, c);
+            }
+            x += 130.0;
+        }
         if self.view.rot.abs() > 0.001 {
             if ui.button("st_rot", Rect::new(x, r.y + 2.0, 70.0, 18.0), &format!("{:.0}° reset", self.view.rot.to_degrees()), false) {
                 self.view.rot = 0.0;

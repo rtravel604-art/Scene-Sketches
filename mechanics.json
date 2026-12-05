@@ -1,73 +1,1197 @@
-{"version": 1, "values": [
-{"name": "frame width", "group": "project", "value": 1280, "unit": "px", "estimated": true},
-{"name": "frame height", "group": "project", "value": 720, "unit": "px", "estimated": true},
-{"name": "frame rate", "group": "project", "value": 24, "unit": "fps", "source": "reference/picture-2.png duration field shows 24 frames per second"},
-{"name": "new panel duration", "group": "timing", "value": 24, "unit": "frames", "source": "reference/picture-2.png duration 0:00:01:00 (24 frames)"},
-{"name": "default layers", "group": "drawing", "value": "A, BG", "source": "reference/picture-2.png layer list"},
-{"name": "brush size", "group": "drawing", "value": 8, "unit": "px", "estimated": true},
-{"name": "brush hardness", "group": "drawing", "value": 0.75, "estimated": true},
-{"name": "pencil size", "group": "drawing", "value": 3, "unit": "px", "estimated": true},
-{"name": "eraser size", "group": "drawing", "value": 24, "unit": "px", "estimated": true},
-{"name": "stencil size", "group": "drawing", "value": 24, "unit": "px", "estimated": true},
-{"name": "stamp size", "group": "drawing", "value": 28, "unit": "px", "estimated": true},
-{"name": "stamp spacing", "group": "drawing", "value": 1.4, "unit": "x size", "estimated": true},
-{"name": "shape line width", "group": "drawing", "value": 4, "unit": "px", "estimated": true},
-{"name": "text size", "group": "drawing", "value": 48, "unit": "px", "estimated": true},
-{"name": "smoothing", "group": "drawing", "value": 0.35, "estimated": true},
-{"name": "brush pressure min width", "group": "drawing", "value": 0.12, "unit": "x size", "estimated": true},
-{"name": "fill tolerance", "group": "drawing", "value": 32, "unit": "of 255", "estimated": true},
-{"name": "zoom min", "group": "view", "value": 0.05, "estimated": true},
-{"name": "zoom max", "group": "view", "value": 16, "estimated": true},
-{"name": "wheel zoom step", "group": "view", "value": 1.15, "estimated": true},
-{"name": "undo depth", "group": "editing", "value": 60, "unit": "steps", "estimated": true},
-{"name": "onion skin panels each side", "group": "drawing", "value": 1, "estimated": true},
-{"name": "onion skin opacity", "group": "drawing", "value": 0.45, "estimated": true},
-{"name": "safe area outer", "group": "view", "value": 0.9, "source": "reference/picture-2.png dashed frame"},
-{"name": "safe area inner", "group": "view", "value": 0.8, "source": "reference/picture-2.png dashed frame"},
-{"name": "timeline pixels per frame", "group": "timeline", "value": 4, "unit": "px", "estimated": true},
-{"name": "audio sample rate", "group": "audio", "value": 44100, "unit": "Hz", "estimated": true},
-{"name": "clip volume max", "group": "audio", "value": 2.0, "estimated": true},
-{"name": "autosave delay", "group": "saving", "value": 3, "unit": "s", "estimated": true},
-{"name": "autosave min interval", "group": "saving", "value": 20, "unit": "s", "estimated": true},
-{"name": "pdf panels per page", "group": "export", "value": 3, "estimated": true},
-{"name": "mp4 audio bitrate", "group": "export", "value": 192, "unit": "kb/s", "estimated": true},
-{"name": "play/pause", "group": "controls", "value": "Space", "estimated": true},
-{"name": "next/previous panel", "group": "controls", "value": "Right/Left", "estimated": true},
-{"name": "new panel", "group": "controls", "value": "Ctrl+P", "estimated": true},
-{"name": "contour editor key", "group": "controls", "value": "A", "estimated": true},
-{"name": "contour editor default selection", "group": "contour", "value": "Lasso", "source": "person's request (Lasso and Marquee options)"},
-{"name": "contour editor default tip style", "group": "contour", "value": "Round", "source": "person's request (Round and Flat options)"},
-{"name": "contour pick distance", "group": "contour", "value": 7, "unit": "screen px", "estimated": true},
-{"name": "smooth selection tolerance", "group": "contour", "value": 1.2, "unit": "px", "estimated": true},
-{"name": "colour tools", "group": "colour", "value": "Edit Gradient/Texture, Paint, Paint Unpainted, Unpaint, Close Gap, Dropper", "source": "person's request (colour tools table)"},
-{"name": "close gap on bitmap layers", "group": "colour", "value": false, "source": "person's request (colour tools table)"},
-{"name": "default layer type", "group": "layers", "value": "vector", "estimated": true},
-{"name": "close gap snap distance", "group": "colour", "value": 14, "unit": "screen px", "estimated": true},
-{"name": "colour tab", "group": "interface", "value": "separate tab", "source": "person's request"},
-{"name": "flat tools toolbar", "group": "interface", "value": "optional (View menu)", "source": "person's request"},
-{"name": "paint shortcut", "group": "controls", "value": "Alt+I", "source": "person's request"},
-{"name": "paint close gap max", "group": "paint", "value": 10, "unit": "px", "source": "person's request"},
-{"name": "paint close gap small", "group": "paint", "value": 2, "unit": "px", "source": "person's request"},
-{"name": "paint close gap medium", "group": "paint", "value": 4, "unit": "px", "source": "person's request"},
-{"name": "paint close gap large", "group": "paint", "value": 8, "unit": "px", "source": "person's request"},
-{"name": "paint close gap default", "group": "paint", "value": 0, "unit": "px", "source": "person's request"},
-{"name": "paint selection mode default", "group": "paint", "value": "Lasso", "estimated": true},
-{"name": "camera toolbar shown by default", "group": "camera", "value": true, "source": "person's request (part of the default workspace)"},
-{"name": "camera keyframe buttons", "group": "camera", "value": "beginning, current frame, end, copy, paste and fit", "source": "person's request"},
-{"name": "camera end keyframe frame", "group": "camera", "value": "duration - 1", "estimated": true},
-{"name": "camera interpolation", "group": "camera", "value": "ease in/out", "estimated": true},
-{"name": "camera zoom min", "group": "camera", "value": 0.1, "estimated": true},
-{"name": "camera zoom max", "group": "camera", "value": 10, "estimated": true},
-{"name": "camera tool shortcut", "group": "controls", "value": "Alt+4", "estimated": true},
-{"name": "dockable views", "group": "workspace", "value": "all views", "source": "person's request"},
-{"name": "dock edge drop distance", "group": "workspace", "value": 28, "unit": "px", "estimated": true},
-{"name": "right dock default width", "group": "workspace", "value": 400, "unit": "px", "estimated": true},
-{"name": "bottom dock default height", "group": "workspace", "value": 232, "unit": "px", "estimated": true},
-{"name": "layout saved between sessions", "group": "workspace", "value": true, "estimated": true},
-{"name": "ready-made workspaces", "group": "workspace", "value": 8, "source": "person's request"},
-{"name": "default workspace", "group": "workspace", "value": "Drawing", "source": "person's request"},
-{"name": "horizontal board panels per page", "group": "workspace", "value": 3, "source": "person's request"},
-{"name": "vertical board panels per page", "group": "workspace", "value": 2, "source": "person's request"},
-{"name": "pitch mode shows toolbars", "group": "workspace", "value": false, "source": "person's request"},
-{"name": "app name", "group": "interface", "value": "Scene Sketches", "source": "person's request"}
-]}
+{
+  "version": 1,
+  "values": [
+    {"name": "guide snap distance", "group": "alignment guides", "value": 8, "unit": "screen px", "estimated": true},
+    {"name": "guide grab distance", "group": "alignment guides", "value": 4, "unit": "screen px", "estimated": true},
+    {"name": "new guide position", "group": "alignment guides", "value": "centre of the stage", "source": "attachments/picture-191"},
+    {"name": "guides per panel", "group": "alignment guides", "value": true, "source": "person's request text"},
+    {"name": "snap to alignment guides default", "group": "alignment guides", "value": true, "estimated": true},
+    {"name": "selection rotate snap step", "group": "select tool", "value": 15, "unit": "degrees (Shift)", "source": "attachments/picture-174"},
+    {"name": "selection nudge", "group": "select tool", "value": 1, "unit": "px per arrow key (Shift: 10, estimated)", "source": "attachments/picture-172"},
+    {"name": "flip horizontal key", "group": "select tool", "value": "Alt+H", "source": "attachments/picture-176"},
+    {"name": "flip vertical key", "group": "select tool", "value": "Alt+V", "source": "attachments/picture-176"},
+    {"name": "flatten key", "group": "select tool", "value": "Alt+Shift+F", "source": "attachments/picture-186"},
+    {"name": "paste layer special default cycle", "group": "layers", "value": "Once Hold", "estimated": true},
+    {"name": "contour snap distance", "group": "contour editor", "value": 10, "unit": "screen px", "estimated": true},
+    {"name": "contour grid step", "group": "contour editor", "value": 40, "unit": "canvas px", "estimated": true},
+    {"name": "contour snapping default", "group": "contour editor", "value": "on, Snap to Contour only", "estimated": true},
+    {"name": "contour lasso alternate mode", "group": "contour editor", "value": "hold Alt", "source": "attachments/picture-164"},
+    {"name": "contour lasso deselect", "group": "contour editor", "value": "Shift+Alt", "source": "attachments/picture-164"},
+    {"name": "cutter gesture max time", "group": "cutter", "value": 1.5, "unit": "s", "estimated": true},
+    {"name": "cutter gesture min length", "group": "cutter", "value": 10, "unit": "screen px", "estimated": true},
+    {"name": "cutter gesture sideways drift", "group": "cutter", "value": 12, "unit": "screen px (or 15% of length)", "estimated": true},
+    {"name": "cutter lasso on vector layers", "group": "cutter", "value": "splits lines, keeps them editable", "source": "attachments/picture-152 (gestures need separate strokes)"},
+    {"name": "cutter shortcut", "group": "controls", "value": "C or Alt+T", "source": "attachments/picture-155..158"},
+    {"name": "cutter add to cut", "group": "controls", "value": "Shift + lasso or marquee", "source": "attachments/picture-154..155"},
+    {"name": "cutter all visible layers", "group": "controls", "value": "hold Ctrl", "source": "attachments/picture-154..155"},
+    {"name": "cutter delete cut", "group": "controls", "value": "Del", "source": "attachments/picture-155"},
+    {
+      "name": "frame width",
+      "group": "project",
+      "value": 1280,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "frame height",
+      "group": "project",
+      "value": 720,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "frame rate",
+      "group": "project",
+      "value": 24,
+      "unit": "fps",
+      "source": "reference/picture-2.png duration field shows 24 frames per second"
+    },
+    {
+      "name": "new panel duration",
+      "group": "timing",
+      "value": 24,
+      "unit": "frames",
+      "source": "reference/picture-2.png duration 0:00:01:00 (24 frames)"
+    },
+    {
+      "name": "default layers",
+      "group": "drawing",
+      "value": "A, BG",
+      "source": "reference/picture-2.png layer list"
+    },
+    {
+      "name": "brush size",
+      "group": "drawing",
+      "value": 8,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "brush hardness",
+      "group": "drawing",
+      "value": 0.75,
+      "estimated": true
+    },
+    {
+      "name": "pencil size",
+      "group": "drawing",
+      "value": 3,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "eraser size",
+      "group": "drawing",
+      "value": 24,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "stencil size",
+      "group": "drawing",
+      "value": 24,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "shape line width",
+      "group": "drawing",
+      "value": 4,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "text size",
+      "group": "drawing",
+      "value": 48,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "smoothing",
+      "group": "drawing",
+      "value": 0.35,
+      "estimated": true
+    },
+    {
+      "name": "brush pressure min width",
+      "group": "drawing",
+      "value": 0.12,
+      "unit": "x size",
+      "estimated": true
+    },
+    {
+      "name": "fill tolerance",
+      "group": "drawing",
+      "value": 32,
+      "unit": "of 255",
+      "estimated": true
+    },
+    {
+      "name": "zoom min",
+      "group": "view",
+      "value": 0.05,
+      "estimated": true
+    },
+    {
+      "name": "zoom max",
+      "group": "view",
+      "value": 16,
+      "estimated": true
+    },
+    {
+      "name": "wheel zoom step",
+      "group": "view",
+      "value": 1.15,
+      "estimated": true
+    },
+    {
+      "name": "undo depth",
+      "group": "editing",
+      "value": 60,
+      "unit": "steps",
+      "estimated": true
+    },
+    {
+      "name": "onion skin panels each side",
+      "group": "drawing",
+      "value": 1,
+      "estimated": true
+    },
+    {
+      "name": "onion skin opacity",
+      "group": "drawing",
+      "value": 0.45,
+      "estimated": true
+    },
+    {
+      "name": "safe area outer",
+      "group": "view",
+      "value": 0.9,
+      "source": "reference/picture-2.png dashed frame"
+    },
+    {
+      "name": "safe area inner",
+      "group": "view",
+      "value": 0.8,
+      "source": "reference/picture-2.png dashed frame"
+    },
+    {
+      "name": "timeline pixels per frame",
+      "group": "timeline",
+      "value": 4,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "audio sample rate",
+      "group": "audio",
+      "value": 44100,
+      "unit": "Hz",
+      "estimated": true
+    },
+    {
+      "name": "clip volume max",
+      "group": "audio",
+      "value": 2.0,
+      "estimated": true
+    },
+    {
+      "name": "autosave delay",
+      "group": "saving",
+      "value": 3,
+      "unit": "s",
+      "estimated": true
+    },
+    {
+      "name": "autosave min interval",
+      "group": "saving",
+      "value": 20,
+      "unit": "s",
+      "estimated": true
+    },
+    {
+      "name": "pdf panels per page",
+      "group": "export",
+      "value": 3,
+      "estimated": true
+    },
+    {
+      "name": "mp4 audio bitrate",
+      "group": "export",
+      "value": 192,
+      "unit": "kb/s",
+      "estimated": true
+    },
+    {
+      "name": "play/pause",
+      "group": "controls",
+      "value": "Space",
+      "estimated": true
+    },
+    {
+      "name": "next/previous panel",
+      "group": "controls",
+      "value": "Right/Left",
+      "estimated": true
+    },
+    {
+      "name": "new panel",
+      "group": "controls",
+      "value": "Ctrl+P",
+      "estimated": true
+    },
+    {
+      "name": "contour editor key",
+      "group": "controls",
+      "value": "A",
+      "estimated": true
+    },
+    {
+      "name": "contour editor default selection",
+      "group": "contour",
+      "value": "Lasso",
+      "source": "person's request (Lasso and Marquee options)"
+    },
+    {
+      "name": "contour editor default tip style",
+      "group": "contour",
+      "value": "Round",
+      "source": "person's request (Round and Flat options)"
+    },
+    {
+      "name": "contour pick distance",
+      "group": "contour",
+      "value": 7,
+      "unit": "screen px",
+      "estimated": true
+    },
+    {
+      "name": "smooth selection tolerance",
+      "group": "contour",
+      "value": 1.2,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "colour tools",
+      "group": "colour",
+      "value": "Edit Gradient/Texture, Paint, Paint Unpainted, Unpaint, Close Gap, Dropper",
+      "source": "person's request (colour tools table)"
+    },
+    {
+      "name": "close gap on bitmap layers",
+      "group": "colour",
+      "value": false,
+      "source": "person's request (colour tools table)"
+    },
+    {
+      "name": "default layer type",
+      "group": "layers",
+      "value": "vector",
+      "estimated": true
+    },
+    {
+      "name": "close gap snap distance",
+      "group": "colour",
+      "value": 14,
+      "unit": "screen px",
+      "estimated": true
+    },
+    {
+      "name": "colour tab",
+      "group": "interface",
+      "value": "separate tab",
+      "source": "person's request"
+    },
+    {
+      "name": "flat tools toolbar",
+      "group": "interface",
+      "value": "optional (View menu)",
+      "source": "person's request"
+    },
+    {
+      "name": "paint shortcut",
+      "group": "controls",
+      "value": "Alt+I",
+      "source": "person's request"
+    },
+    {
+      "name": "paint close gap max",
+      "group": "paint",
+      "value": 10,
+      "unit": "px",
+      "source": "person's request"
+    },
+    {
+      "name": "paint close gap small",
+      "group": "paint",
+      "value": 2,
+      "unit": "px",
+      "source": "person's request"
+    },
+    {
+      "name": "paint close gap medium",
+      "group": "paint",
+      "value": 4,
+      "unit": "px",
+      "source": "person's request"
+    },
+    {
+      "name": "paint close gap large",
+      "group": "paint",
+      "value": 8,
+      "unit": "px",
+      "source": "person's request"
+    },
+    {
+      "name": "paint close gap default",
+      "group": "paint",
+      "value": 0,
+      "unit": "px",
+      "source": "person's request"
+    },
+    {
+      "name": "paint selection mode default",
+      "group": "paint",
+      "value": "Lasso",
+      "estimated": true
+    },
+    {
+      "name": "camera toolbar shown by default",
+      "group": "camera",
+      "value": true,
+      "source": "person's request (part of the default workspace)"
+    },
+    {
+      "name": "camera keyframe buttons",
+      "group": "camera",
+      "value": "beginning, current frame, end, copy, paste and fit",
+      "source": "person's request"
+    },
+    {
+      "name": "camera end keyframe frame",
+      "group": "camera",
+      "value": "duration - 1",
+      "estimated": true
+    },
+    {
+      "name": "camera interpolation",
+      "group": "camera",
+      "value": "ease in/out",
+      "estimated": true
+    },
+    {
+      "name": "camera zoom min",
+      "group": "camera",
+      "value": 0.1,
+      "estimated": true
+    },
+    {
+      "name": "camera zoom max",
+      "group": "camera",
+      "value": 10,
+      "estimated": true
+    },
+    {
+      "name": "camera tool shortcut",
+      "group": "controls",
+      "value": "Alt+4",
+      "estimated": true
+    },
+    {
+      "name": "dockable views",
+      "group": "workspace",
+      "value": "all views",
+      "source": "person's request"
+    },
+    {
+      "name": "dock edge drop distance",
+      "group": "workspace",
+      "value": 28,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "right dock default width",
+      "group": "workspace",
+      "value": 400,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "bottom dock default height",
+      "group": "workspace",
+      "value": 232,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "layout saved between sessions",
+      "group": "workspace",
+      "value": true,
+      "estimated": true
+    },
+    {
+      "name": "ready-made workspaces",
+      "group": "workspace",
+      "value": 8,
+      "source": "person's request"
+    },
+    {
+      "name": "default workspace",
+      "group": "workspace",
+      "value": "Drawing",
+      "source": "person's request"
+    },
+    {
+      "name": "horizontal board panels per page",
+      "group": "workspace",
+      "value": 3,
+      "source": "person's request"
+    },
+    {
+      "name": "vertical board panels per page",
+      "group": "workspace",
+      "value": 2,
+      "source": "person's request"
+    },
+    {
+      "name": "pitch mode shows toolbars",
+      "group": "workspace",
+      "value": false,
+      "source": "person's request"
+    },
+    {
+      "name": "app name",
+      "group": "interface",
+      "value": "Scene Sketches",
+      "source": "person's request"
+    },
+    {
+      "name": "preferences shortcut",
+      "group": "controls",
+      "value": "Ctrl+U",
+      "source": "person's request"
+    },
+    {
+      "name": "default preference set",
+      "group": "preferences",
+      "value": "Basic",
+      "source": "person's request"
+    },
+    {
+      "name": "animatic preload frames",
+      "group": "preferences",
+      "value": 200,
+      "source": "person's request"
+    },
+    {
+      "name": "standard preload frames",
+      "group": "preferences",
+      "value": 120,
+      "source": "person's request"
+    },
+    {
+      "name": "3D scene name increment",
+      "group": "preferences",
+      "value": 10,
+      "source": "person's request"
+    },
+    {
+      "name": "3D scene name digits",
+      "group": "preferences",
+      "value": 3,
+      "source": "person's request"
+    },
+    {
+      "name": "project name limit",
+      "group": "preferences",
+      "value": 30,
+      "unit": "characters",
+      "estimated": true
+    },
+    {
+      "name": "levels of undo",
+      "group": "preferences",
+      "value": 50,
+      "source": "attachments/picture-1.png"
+    },
+    {
+      "name": "panels in cache",
+      "group": "preferences",
+      "value": 20,
+      "source": "attachments/picture-1.png"
+    },
+    {
+      "name": "thumbnail update delay",
+      "group": "preferences",
+      "value": 2000,
+      "unit": "ms",
+      "source": "attachments/picture-1.png"
+    },
+    {
+      "name": "antialiasing samples",
+      "group": "preferences",
+      "value": 4,
+      "source": "attachments/picture-1.png"
+    },
+    {
+      "name": "export threads",
+      "group": "preferences",
+      "value": 2,
+      "source": "attachments/picture-1.png"
+    },
+    {
+      "name": "auto-save minutes",
+      "group": "preferences",
+      "value": 1,
+      "estimated": true
+    },
+    {
+      "name": "rendering mode default",
+      "group": "display",
+      "value": "Auto",
+      "source": "attachments/picture-2.png"
+    },
+    {
+      "name": "renderer default",
+      "group": "display",
+      "value": "Graphics card (GPU)",
+      "source": "attachments/picture-2.png"
+    },
+    {
+      "name": "marquee takes objects it touches",
+      "group": "display",
+      "value": true,
+      "source": "attachments/picture-2.png"
+    },
+    {
+      "name": "window graphics default",
+      "group": "display",
+      "value": "Automatic",
+      "source": "attachments/picture-2.png"
+    },
+    {
+      "name": "background redraw threshold points",
+      "group": "display",
+      "value": 4000,
+      "estimated": true
+    },
+    {
+      "name": "camera default focal length",
+      "group": "camera",
+      "value": 36,
+      "unit": "mm",
+      "estimated": false,
+      "source": "person's request (Focal Length default 36 mm)"
+    },
+    {
+      "name": "camera focal length min",
+      "group": "camera",
+      "value": 5,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "camera focal length max",
+      "group": "camera",
+      "value": 300,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "camera fields",
+      "group": "camera",
+      "value": 12,
+      "unit": "fields",
+      "estimated": true
+    },
+    {
+      "name": "camera ease in default",
+      "group": "camera",
+      "value": 0,
+      "unit": "frames",
+      "estimated": true
+    },
+    {
+      "name": "camera ease out default",
+      "group": "camera",
+      "value": 0,
+      "unit": "frames",
+      "estimated": true
+    },
+    {
+      "name": "camera near plane",
+      "group": "camera",
+      "value": 0.1,
+      "unit": "units",
+      "estimated": true
+    },
+    {
+      "name": "camera far plane",
+      "group": "camera",
+      "value": 1000,
+      "unit": "units",
+      "estimated": true
+    },
+    {
+      "name": "bitmap default pixel density",
+      "group": "layers",
+      "value": 100,
+      "unit": "%",
+      "estimated": false,
+      "source": "person's request (default 100%)"
+    },
+    {
+      "name": "bitmap max pixel density",
+      "group": "layers",
+      "value": 400,
+      "unit": "%",
+      "estimated": true
+    },
+    {
+      "name": "vector zoom redraw max scale",
+      "group": "layers",
+      "value": 3,
+      "unit": "x",
+      "estimated": true
+    },
+    {
+      "name": "vector zoom redraw max width",
+      "group": "layers",
+      "value": 4096,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "onion skin default previous panels",
+      "group": "onion skin",
+      "value": 1,
+      "unit": "panels",
+      "estimated": false,
+      "source": "person's request (default previous panel only)"
+    },
+    {
+      "name": "onion skin default next panels",
+      "group": "onion skin",
+      "value": 1,
+      "unit": "panels",
+      "estimated": false,
+      "source": "person's request"
+    },
+    {
+      "name": "onion skin max panels each side",
+      "group": "onion skin",
+      "value": 3,
+      "unit": "panels",
+      "estimated": false,
+      "source": "person's request (up to three)"
+    },
+    {
+      "name": "onion skin flip forward pace",
+      "group": "onion skin",
+      "value": 8,
+      "unit": "drawings/s",
+      "estimated": true
+    },
+    {
+      "name": "thumbnails scene collapse",
+      "group": "thumbnails",
+      "value": true,
+      "source": "attachments/picture-12.png"
+    },
+    {
+      "name": "thumbnails layer strip controls",
+      "group": "thumbnails",
+      "value": "name, lock, visibility",
+      "source": "attachments/picture-12.png"
+    },
+    {
+      "name": "timeline video track",
+      "group": "timeline",
+      "value": "V1 with visibility and lock",
+      "source": "attachments/picture-13.png"
+    },
+    {
+      "name": "timeline transition default length",
+      "group": "timeline",
+      "value": 12,
+      "unit": "frames",
+      "estimated": true
+    },
+    {
+      "name": "timeline audio track controls",
+      "group": "timeline",
+      "value": "mute, solo, lock",
+      "source": "attachments/picture-13.png"
+    },
+    {
+      "name": "timeline bottom toggles",
+      "group": "timeline",
+      "value": "audio scrubbing, snapping, overwrite clips, animatic editing mode",
+      "source": "attachments/picture-13.png"
+    },
+    {
+      "name": "top menus",
+      "group": "interface",
+      "value": "File, Edit, View, Play, Storyboard, Layer, Camera, Clips, Caption, Tools, Windows, Help",
+      "source": "person's request (Top Menu table)"
+    },
+    {
+      "name": "zoom in/out keys",
+      "group": "controls",
+      "value": "2 / 1",
+      "source": "person's request (Navigating the Interface table)"
+    },
+    {
+      "name": "reset pan / view / rotation / zoom keys",
+      "group": "controls",
+      "value": "Shift+N / Shift+M / Shift+X / Shift+Z",
+      "source": "person's request (Navigating the Interface table)"
+    },
+    {
+      "name": "toggle full screen key",
+      "group": "controls",
+      "value": "Ctrl+Alt+Shift+F",
+      "source": "person's request (Navigating the Interface table)"
+    },
+    {
+      "name": "rotate 30 degrees step",
+      "group": "view",
+      "value": 30,
+      "unit": "deg",
+      "source": "person's request (Rotate 30 CW / CCW)"
+    },
+    {
+      "name": "hand tool group",
+      "group": "tools",
+      "value": "Hand, Zoom, Rotate View",
+      "source": "attachments/picture-14.png"
+    },
+    {
+      "name": "brush and pencil shortcuts",
+      "group": "controls",
+      "value": "Alt+B (Brush), Alt+9 (Pencil)",
+      "source": "attachments/picture-16.png, attachments/picture-17.png"
+    },
+    {
+      "name": "brush and pencil properties dialog",
+      "group": "tools",
+      "value": "Presets, Maximum Size, Minimum Size, Hardness, Opacity, Texture (Solid/Paper Grain/Charcoal/Chalk/Stipple), Texture Scale/Strength, Smoothing, Pressure Size/Opacity + live preview",
+      "source": "person's request, attachments/picture-16..20.png"
+    },
+    {
+      "name": "drawing stroke modifiers",
+      "group": "tools",
+      "value": "O+drag resize, Shift straight, Shift+Alt H/V, Ctrl close shape, Alt start/end artwork snap",
+      "source": "person's request (TIPS)"
+    },
+    {
+      "name": "colour view controls",
+      "group": "colour",
+      "value": "Current colour swatch, Opacity %, HSV gradient bars, Swatches + / -",
+      "source": "attachments/picture-18.png"
+    },
+    {
+      "name": "layer toolbar buttons",
+      "group": "layer toolbar",
+      "value": "New Vector Layer, New Bitmap Layer, Delete Layers, Lock/Unlock Layers, Auto Light Table, Spread Layer Motion",
+      "source": "attachments/picture-21.png, picture-22.png (Layer toolbar reference)"
+    },
+    {
+      "name": "layer toolbar position",
+      "group": "layer toolbar",
+      "value": "left, under the Tools toolbar",
+      "source": "person's message (layer toolbar text) + reference/picture-2.png"
+    },
+    {
+      "name": "layer toolbar show/hide",
+      "group": "layer toolbar",
+      "value": "Windows > Toolbars > Layer",
+      "source": "attachments/picture-21.png, picture-22.png (Layer toolbar reference)"
+    },
+    {
+      "name": "layer toolbar horizontal",
+      "group": "layer toolbar",
+      "value": "Preferences > Global UI, takes effect after restart",
+      "source": "person's message (layer toolbar text)"
+    },
+    {
+      "name": "spread layer motion range",
+      "group": "layer toolbar",
+      "value": "same scene: all panels after the current one, or a number of them",
+      "source": "attachments/picture-21.png, picture-22.png (Layer toolbar reference)"
+    },
+    {
+      "name": "spread default count",
+      "group": "layer toolbar",
+      "value": 1,
+      "unit": "panels",
+      "estimated": true
+    },
+    {
+      "name": "spread motion continuation",
+      "group": "layer toolbar",
+      "value": "keeps the speed of the last two keys",
+      "estimated": true
+    },
+    {
+      "name": "spread missing layer",
+      "group": "layer toolbar",
+      "value": "new layer added with the drawing duplicated",
+      "source": "attachments/picture-21.png, picture-22.png (Layer toolbar reference)"
+    },
+    {
+      "name": "pencil presets",
+      "group": "pencil",
+      "value": "Pencil 1 (5), Pencil 2 (10), Pencil 3 (20), Fixed Thickness (2), Fixed Thickness (10)",
+      "source": "attachments/picture-23..34 (Pencil Tool Properties)"
+    },
+    {
+      "name": "pencil centerline smoothing default",
+      "group": "pencil",
+      "value": 5,
+      "source": "attachments/picture-23..34 (Pencil Tool Properties)"
+    },
+    {
+      "name": "pencil contour smoothing default",
+      "group": "pencil",
+      "value": 5,
+      "source": "picture-30"
+    },
+    {
+      "name": "pencil minimum size default",
+      "group": "pencil",
+      "value": 20,
+      "unit": "%",
+      "source": "picture-30"
+    },
+    {
+      "name": "pencil shape start/end",
+      "group": "pencil",
+      "value": "Round or Flat",
+      "source": "attachments/picture-23..34 (Pencil Tool Properties)"
+    },
+    {
+      "name": "pencil join",
+      "group": "pencil",
+      "value": "Round, Mitre or Bevel",
+      "source": "attachments/picture-23..34 (Pencil Tool Properties)"
+    },
+    {
+      "name": "mitre limit",
+      "group": "pencil",
+      "value": 4,
+      "unit": "x half width",
+      "estimated": true
+    },
+    {
+      "name": "sharp corner threshold",
+      "group": "pencil",
+      "value": 50,
+      "unit": "degrees",
+      "estimated": true
+    },
+    {
+      "name": "auto-close gap distance",
+      "group": "pencil",
+      "value": "line size + 6",
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "closed shape: ends within",
+      "group": "pencil",
+      "value": "line size + 6",
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "taper units",
+      "group": "dynamics",
+      "value": "pixels (By Distance) or % of line (By Percentage)",
+      "source": "attachments/picture-23..34 (Pencil Tool Properties)"
+    },
+    {
+      "name": "taper default length",
+      "group": "dynamics",
+      "value": 100,
+      "unit": "px",
+      "source": "picture-33"
+    },
+    {
+      "name": "fade distance default",
+      "group": "dynamics",
+      "value": 1000,
+      "unit": "px",
+      "source": "picture-33"
+    },
+    {
+      "name": "speed sensitivity default",
+      "group": "dynamics",
+      "value": 50,
+      "unit": "%",
+      "source": "picture-33"
+    },
+    {
+      "name": "speed for minimum at 0% / 100% sensitivity",
+      "group": "dynamics",
+      "value": "4000 / 300",
+      "unit": "px/s",
+      "estimated": true
+    },
+    {
+      "name": "tilt",
+      "group": "dynamics",
+      "value": "not read from the pen yet (pen counts as upright)",
+      "estimated": true
+    },
+    {
+      "name": "brush presets",
+      "group": "brush",
+      "value": 20,
+      "unit": "presets",
+      "source": "picture-37 (names and sizes)"
+    },
+    {
+      "name": "brush types",
+      "group": "brush",
+      "value": "Solid Vector, Textured Vector (bitmap layers always textured)",
+      "source": "attachments/picture-35..65 (Brush Tool Properties)"
+    },
+    {
+      "name": "brush tips",
+      "group": "brush",
+      "value": "Circle, Diamond, Square + 8 textured tips + imported pictures (black opaque, white clear)",
+      "source": "attachments/picture-35..65 (Brush Tool Properties)"
+    },
+    {
+      "name": "brush minimum size default",
+      "group": "brush",
+      "value": 5,
+      "unit": "%",
+      "source": "picture-42"
+    },
+    {
+      "name": "brush spacing default",
+      "group": "brush",
+      "value": 7,
+      "unit": "% of tip width",
+      "source": "picture-42"
+    },
+    {
+      "name": "random offset range",
+      "group": "brush",
+      "value": "0-300",
+      "unit": "%",
+      "source": "picture-51/52"
+    },
+    {
+      "name": "brush contour smoothing default",
+      "group": "brush",
+      "value": 20,
+      "source": "picture-52"
+    },
+    {
+      "name": "brush centerline smoothing default",
+      "group": "brush",
+      "value": 0,
+      "source": "picture-52"
+    },
+    {
+      "name": "flow",
+      "group": "brush",
+      "value": "builds up per stamp (cumulative)",
+      "source": "picture-36"
+    },
+    {
+      "name": "opacity",
+      "group": "brush",
+      "value": "caps the whole stroke (not cumulative)",
+      "source": "picture-37"
+    },
+    {
+      "name": "dual tip defaults",
+      "group": "brush",
+      "value": "Multiply, size 12, minimum 25 %, random angle 360",
+      "source": "picture-59"
+    },
+    {
+      "name": "dual tip blend",
+      "group": "brush",
+      "value": "Multiply = product, Colour Dodge = primary x (0.35 + 1.3 dual), Combine = union",
+      "estimated": true
+    },
+    {
+      "name": "paper texture",
+      "group": "brush",
+      "value": "Additive (per stamp) / not (once over the stroke); Aligned (fixed) / not (random offset per stroke)",
+      "source": "attachments/picture-35..65 (Brush Tool Properties)"
+    },
+    {
+      "name": "stencil repaint strength",
+      "group": "brush",
+      "value": "2x coverage, alpha unchanged",
+      "estimated": true
+    },
+    {
+      "name": "angle functions",
+      "group": "brush",
+      "value": "Constant, Heading work; Azimuth and Twist need pen data not read yet",
+      "source": "attachments/picture-35..65 (Brush Tool Properties)"
+    },
+    {
+      "name": "layer transform easy drag",
+      "group": "layer transform",
+      "value": false,
+      "source": "attachments/picture-67"
+    },
+    {
+      "name": "layer transform show controls",
+      "group": "layer transform",
+      "value": "translate, rotate and scale on by default; 3D bones greyed out",
+      "source": "attachments/picture-66, picture-67"
+    },
+    {
+      "name": "layer transform snap distance",
+      "group": "layer transform",
+      "value": 8,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "layer transform snapping modes",
+      "group": "layer transform",
+      "value": "Snap to Contour, Snap to Alignment Guides (phase 3), Snap and Align",
+      "source": "attachments/picture-68"
+    },
+    {
+      "name": "layer transform ratio lock",
+      "group": "layer transform",
+      "value": true,
+      "source": "attachments/picture-66, picture-69"
+    },
+    {
+      "name": "layer pivot",
+      "group": "layer transform",
+      "value": "camera frame centre by default; Center Pivot on Selection uses artwork bounds centre",
+      "source": "attachments/picture-69"
+    },
+    {
+      "name": "layer animation ease in/out",
+      "group": "layer transform",
+      "value": "0 frames default; separate X/Y scale and rotation around pivot",
+      "source": "attachments/picture-66, picture-70"
+    },
+    {
+      "name": "paint bitmap alpha default",
+      "group": "paint",
+      "value": 255,
+      "source": "attachments/picture-73, picture-76"
+    },
+    {
+      "name": "paint bitmap colour tolerance default",
+      "group": "paint",
+      "value": 0,
+      "source": "attachments/picture-73, picture-76"
+    },
+    {
+      "name": "paint bitmap maximum overlap default",
+      "group": "paint",
+      "value": 0,
+      "unit": "px",
+      "source": "attachments/picture-73, picture-77"
+    },
+    {
+      "name": "paint bitmap antialiasing default",
+      "group": "paint",
+      "value": true,
+      "source": "attachments/picture-73, picture-77"
+    },
+    {
+      "name": "export movie formats",
+      "group": "export",
+      "value": "QuickTime (.mov), WMV (.wmv), H.264/MPEG-4 (.mov), MP4 (.mp4), Flash (.swf), JPEG (.jpg), TGA (.tga), PNG (.png), Scripted Movie",
+      "source": "attachments/picture-78, picture-84, picture-88"
+    },
+    {
+      "name": "export movie resolution",
+      "group": "export",
+      "value": "Full Size, Half Size, Quarter Size",
+      "source": "attachments/picture-78"
+    },
+    {
+      "name": "export movie one clip",
+      "group": "export",
+      "value": "per Project, per Sequence, per Scene",
+      "source": "attachments/picture-78"
+    },
+    {
+      "name": "export movie captions defaults",
+      "group": "export",
+      "value": "None, Arial, Height 3%, Bottom Centre, Max Lines 2, White text on Black background",
+      "source": "attachments/picture-81, picture-92"
+    },
+    {
+      "name": "export movie wmv defaults",
+      "group": "export",
+      "value": "Quality 80, Sound on, 22050 Hz 16 bits Stereo",
+      "source": "attachments/picture-82"
+    },
+    {
+      "name": "export movie flash defaults",
+      "group": "export",
+      "value": "Protect off, Compress on, JPEG Quality 80",
+      "source": "attachments/picture-89"
+    },
+    {
+      "name": "export pdf profiles",
+      "group": "export",
+      "value": "9 built-in profiles persisted in pdfoptions.xml + .sbpdf import/export + Document Security",
+      "source": "attachments/picture-95..101"
+    },
+    {
+      "name": "export pdf panel options & analysis",
+      "group": "export",
+      "value": "Panel PDF Options (per-panel overrides, Preview, Restore All From Profile) and PDF Export Analysis (Text Overflow, Text Overlap, Camera Pan, Ignore/Filters)",
+      "source": "attachments/picture-93..94, picture-97..98"
+    },
+    {
+      "name": "export bitmap formats",
+      "group": "export",
+      "value": "Jpeg (.jpg), Targa (.tga), Photoshop (.psd with Preserve Layers), PNG (.png), Zoom default 85%",
+      "source": "attachments/picture-102..109"
+    },
+    {
+      "name": "export audio wav",
+      "group": "export",
+      "value": "Process Tracks Individually / Merged / Both, Break per Project/Scene/Sequence/Act, 8-48 kHz, 8/16 bit, Mono/Stereo WAV",
+      "source": "attachments/picture-110..112"
+    },
+    {
+      "name": "export layout",
+      "group": "export",
+      "value": "PSD/TGA/JPG/PNG scene layouts, per-layer or combined, camera frames & alphabetical labels (A, B, ...)",
+      "source": "attachments/picture-113..116"
+    },
+    {
+      "name": "export current image",
+      "group": "export",
+      "value": "Current frame to .png, .tga, .jpg, or layered .psd without captions/camera frame",
+      "source": "attachments/picture-117"
+    },
+    {
+      "name": "welcome screen",
+      "group": "project",
+      "value": "Create project with resolution/FPS presets (+/- persisted), recent projects list, Open Project..., Help > Show Welcome Screen",
+      "source": "attachments/picture-123"
+    },
+    {
+      "name": "image & audio import",
+      "group": "import",
+      "value": "File > Import > Images as Scenes / Images as Layers (multi-select, PSD layer prompt, drag-and-drop to stage/layers/panels), Play > Audio Playback + Playback Sound button, Import Sound Clips dialog (Browse, Target Track, Target Frame, Overwrite/Fill Next Available Frames, Don't show again), drag-and-drop sound onto Timeline track, Storyboard > New > New Audio Track",
+      "source": "attachments/picture-132..143"
+    }
+  ]
+}

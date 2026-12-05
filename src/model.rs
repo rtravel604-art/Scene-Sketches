@@ -28,7 +28,22 @@ pub fn new_version() -> u64 {
     NEXT_VERSION.fetch_add(1, Ordering::Relaxed)
 }
 
-pub const DEFAULT_PANEL_FRAMES: u32 = 24;
+/// Naming and timing preferences (set from Preferences each frame).
+pub static SCENE_INCREMENT: AtomicU64 = AtomicU64::new(1);
+pub static SCENE_DIGITS: AtomicU64 = AtomicU64::new(1);
+/// 0 = one second at the project's frame rate
+pub static NEW_PANEL_FRAMES: AtomicU64 = AtomicU64::new(0);
+
+pub fn scene_label(n: u64) -> String {
+    let digits = SCENE_DIGITS.load(Ordering::Relaxed).clamp(1, 6) as usize;
+    format!("{:0width$}", n, width = digits)
+}
+pub fn new_panel_frames(fps: u32) -> u32 {
+    match NEW_PANEL_FRAMES.load(Ordering::Relaxed) {
+        0 => fps,
+        n => n as u32,
+    }
+}
 pub const SAMPLE_RATE: u32 = 44100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,8 +58,9 @@ pub enum LayerKind {
     Model3D,
 }
 
-/// Keyframe for layer animation (reserved for phase 2).
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+/// Keyframe for layer animation: where the layer is moved to (pixels), its scale, rotation
+/// (degrees, counter-clockwise) and opacity at a frame of its panel.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct LayerKey {
     pub frame: u32,
     pub x: f32,
@@ -52,6 +68,9 @@ pub struct LayerKey {
     pub scale: f32,
     pub rotation: f32,
     pub opacity: f32,
+    /// vertical scale when it differs from `scale` (Layer Transform: Scale X / Y)
+    #[serde(default)]
+    pub sy: Option<f32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -81,14 +100,119 @@ pub struct Layer {
     /// Flattened picture under the editable lines. None = transparent.
     #[serde(skip)]
     pub base: Option<Arc<Vec<u8>>>,
+    /// Bitmap layers: pixel density (1.0 = 100 %, enough to show the drawing at its normal size).
+    #[serde(default = "one_f32")]
+    pub density: f32,
+    /// Bitmap layers above 100 %: the drawing at full density (see hires.rs).
+    #[serde(skip)]
+    pub hires: Option<Arc<Vec<u8>>>,
+    /// The project-size pixels `hires` matches (changes since then are copied in).
+    #[serde(skip)]
+    pub hires_src: Option<Arc<Vec<u8>>>,
+    /// changes whenever `hires` changes (for the stage texture)
+    #[serde(skip)]
+    pub hires_gen: u64,
+    /// Index of the full-density picture in a saved file.
+    #[serde(default)]
+    pub hires_blob: Option<u32>,
+    /// Background layers are left out of the Onion Skin. None = the default (only "BG" is one).
+    #[serde(default)]
+    pub background: Option<bool>,
+    /// locked: nothing can be drawn on or changed on it (Layers panel)
+    #[serde(default)]
+    pub locked: bool,
+    /// layer animation enabled (Layers panel)
+    #[serde(default)]
+    pub animate: bool,
+    /// Layer Transform: frames the movement takes to speed up at its start and slow down at its end
+    #[serde(default)]
+    pub ease_in: u32,
+    #[serde(default)]
+    pub ease_out: u32,
+    /// Layer Transform: the point the layer turns and scales around (None = centre of the camera frame)
+    #[serde(default)]
+    pub pivot: Option<(f32, f32)>,
+    /// Edit > Group Drawing Selection: lines on this layer that select and move together
+    #[serde(default)]
+    pub stroke_groups: Vec<Vec<Id>>,
+}
+
+fn one_f32() -> f32 {
+    1.0
+}
+
+/// How a pencil property (size or opacity) changes along a line: pen pressure, tilt and speed
+/// (each can be inverted), tapers at the start and end (in pixels or % of the line) and a fade.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Dynamics {
+    /// the smallest value, as a part (0..1) of the maximum
+    pub min: f32,
+    pub pressure: bool,
+    pub pressure_inv: bool,
+    pub tilt: bool,
+    pub tilt_inv: bool,
+    pub speed: bool,
+    pub speed_inv: bool,
+    /// how fast the line must be drawn to reach the minimum (0..1)
+    pub speed_sens: f32,
+    /// tapers measured in % of the line instead of pixels
+    pub taper_pct: bool,
+    pub start_taper: bool,
+    pub start_len: f32,
+    pub end_taper: bool,
+    pub end_len: f32,
+    pub fade: bool,
+    pub fade_len: f32,
+}
+
+impl Dynamics {
+    pub const fn new(min: f32, pressure: bool) -> Dynamics {
+        Dynamics {
+            min,
+            pressure,
+            pressure_inv: false,
+            tilt: false,
+            tilt_inv: false,
+            speed: false,
+            speed_inv: false,
+            speed_sens: 0.5,
+            taper_pct: false,
+            start_taper: false,
+            start_len: 100.0,
+            end_taper: false,
+            end_len: 100.0,
+            fade: false,
+            fade_len: 1000.0,
+        }
+    }
+}
+
+/// A pencil line's size and opacity behaviour, and its contour smoothing (0..100).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PenDyn {
+    pub size: Dynamics,
+    pub opacity: Dynamics,
+    #[serde(default)]
+    pub contour: f32,
+}
+
+/// Corner style of a pencil line where it turns sharply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Join {
+    #[default]
+    Round,
+    Mitre,
+    Bevel,
 }
 
 /// How a line ends where part of it was removed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub enum Cap {
     #[default]
     Round,
     Flat,
+    /// cut at an angle: the direction across the cut (the Cutter's stroke)
+    Bevel(f32, f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,7 +270,32 @@ pub struct VStroke {
     pub points: Vec<VPoint>,
     #[serde(default)]
     pub fill: Option<FillSpec>,
+    /// Pencil lines: size / opacity dynamics (None = the older fixed pressure response)
+    #[serde(default)]
+    pub pen: Option<PenDyn>,
+    /// Pencil lines: drawing speed (pixels per second) at each point
+    #[serde(default)]
+    pub speeds: Vec<f32>,
+    /// Pencil lines: corner style
+    #[serde(default)]
+    pub join: Join,
+    /// Brush lines: tip, smoothing, transparency, dual tip and paper texture (None = older brush lines)
+    #[serde(default)]
+    pub brush: Option<Box<crate::brush::BrushLook>>,
+    /// Stencil brush lines: Repaint (true) or Overlay (false)
+    #[serde(default)]
+    pub repaint: bool,
+    /// Procedural texture index: 0 = Solid, 1 = Paper Grain, 2 = Charcoal, 3 = Chalk, 4 = Stipple
+    #[serde(default)]
+    pub texture: u8,
+    #[serde(default = "d_tex_scale")]
+    pub texture_scale: f32,
+    #[serde(default = "d_tex_strength")]
+    pub texture_strength: f32,
 }
+
+fn d_tex_scale() -> f32 { 1.0 }
+fn d_tex_strength() -> f32 { 0.65 }
 
 impl LayerKind {
     /// Layers you can draw on.
@@ -203,7 +352,23 @@ impl Layer {
             version: new_version(),
             strokes: Arc::new(vec![]),
             base: None,
+            density: 1.0,
+            hires: None,
+            hires_src: None,
+            hires_gen: 0,
+            hires_blob: None,
+            background: None,
+            locked: false,
+            animate: false,
+            ease_in: 0,
+            ease_out: 0,
+            pivot: None,
+            stroke_groups: vec![],
         }
+    }
+    /// Left out of the Onion Skin? The BG layer a panel starts with is, unless changed.
+    pub fn is_background(&self) -> bool {
+        self.kind != LayerKind::Group && self.background.unwrap_or(self.name == "BG")
     }
     pub fn group(name: &str) -> Layer {
         let mut l = Layer::bitmap(name);
@@ -233,14 +398,37 @@ pub struct CameraKey {
     pub y: f32,
     pub zoom: f32,
     pub rotation: f32,
+    /// lens focal length in millimetres (36 = normal); longer lenses frame tighter
+    #[serde(default = "default_focal")]
+    pub focal: f32,
 }
+
+fn default_focal() -> f32 {
+    36.0
+}
+
+/// Camera distance from the drawing at zoom 1, in fields (used for the Offset Z truck in/out).
+pub const CAMERA_FIELDS: f32 = 12.0;
 
 impl CameraKey {
     pub fn home(w: u32, h: u32) -> CameraKey {
-        CameraKey { frame: 0, x: w as f32 / 2.0, y: h as f32 / 2.0, zoom: 1.0, rotation: 0.0 }
+        CameraKey { frame: 0, x: w as f32 / 2.0, y: h as f32 / 2.0, zoom: 1.0, rotation: 0.0, focal: 36.0 }
+    }
+    /// How much bigger the drawing looks: the truck (zoom) times the lens.
+    pub fn eff_zoom(&self) -> f32 {
+        let f = if self.focal > 0.0 { self.focal } else { 36.0 };
+        (self.zoom * f / 36.0).max(0.01)
+    }
+    /// Offset Z in fields: 0 at the normal distance, positive moves the camera in.
+    pub fn z(&self) -> f32 {
+        CAMERA_FIELDS - CAMERA_FIELDS / self.zoom.max(0.01)
+    }
+    pub fn set_z(&mut self, z: f32) {
+        let z = z.clamp(-120.0, CAMERA_FIELDS - 1.2);
+        self.zoom = CAMERA_FIELDS / (CAMERA_FIELDS - z);
     }
     pub fn same_view(&self, o: &CameraKey) -> bool {
-        (self.x - o.x).abs() < 1e-3 && (self.y - o.y).abs() < 1e-3 && (self.zoom - o.zoom).abs() < 1e-5 && (self.rotation - o.rotation).abs() < 1e-5
+        (self.x - o.x).abs() < 1e-3 && (self.y - o.y).abs() < 1e-3 && (self.eff_zoom() - o.eff_zoom()).abs() < 1e-5 && (self.rotation - o.rotation).abs() < 1e-5
     }
     pub fn is_home(&self, w: u32, h: u32) -> bool {
         self.same_view(&CameraKey::home(w, h))
@@ -250,13 +438,14 @@ impl CameraKey {
         use crate::raster::Affine;
         Affine::translate(-self.x, -self.y)
             .then(&Affine::rotate(-self.rotation))
-            .then(&Affine::scale(self.zoom, self.zoom))
+            .then(&Affine::scale(self.eff_zoom(), self.eff_zoom()))
             .then(&Affine::translate(w as f32 / 2.0, h as f32 / 2.0))
     }
 }
 
 impl Panel {
-    /// The camera at a frame of this panel: eased between keyframes, held before the first and after the last.
+    /// The camera at a frame of this panel: held before the first keyframe and after the last;
+    /// in between it moves at a steady speed, with the panel's Ease In / Ease Out (frames) at the ends.
     pub fn camera_at(&self, f: f32, w: u32, h: u32) -> CameraKey {
         let keys = &self.camera_keys;
         if keys.is_empty() {
@@ -269,14 +458,33 @@ impl Panel {
         if f >= last.frame as f32 {
             return last;
         }
+        // eased time: speed ramps up over ease-in frames and down over ease-out frames
+        let first = keys[0].frame as f32;
+        let total = (last.frame as f32 - first).max(1.0);
+        let mut a = self.camera_ease_in as f32;
+        let mut b = self.camera_ease_out as f32;
+        if a + b > total {
+            let k = total / (a + b);
+            a *= k;
+            b *= k;
+        }
+        let t = f - first;
+        let vmax = total / (total - a / 2.0 - b / 2.0).max(1e-3);
+        let s = if a > 0.0 && t < a {
+            vmax * t * t / (2.0 * a)
+        } else if b > 0.0 && t > total - b {
+            total - vmax * (total - t) * (total - t) / (2.0 * b)
+        } else {
+            vmax * (a / 2.0 + (t - a))
+        };
+        let f = first + s.clamp(0.0, total);
         for k in 1..keys.len() {
             let (a, b) = (keys[k - 1], keys[k]);
             if f <= b.frame as f32 {
                 let span = (b.frame - a.frame).max(1) as f32;
                 let t = ((f - a.frame as f32) / span).clamp(0.0, 1.0);
-                let t = t * t * (3.0 - 2.0 * t); // ease in and out
                 let l = |p: f32, q: f32| p + (q - p) * t;
-                return CameraKey { frame: f as u32, x: l(a.x, b.x), y: l(a.y, b.y), zoom: l(a.zoom, b.zoom), rotation: l(a.rotation, b.rotation) };
+                return CameraKey { frame: f as u32, x: l(a.x, b.x), y: l(a.y, b.y), zoom: l(a.zoom, b.zoom), rotation: l(a.rotation, b.rotation), focal: l(a.focal, b.focal) };
             }
         }
         last
@@ -289,11 +497,50 @@ impl Panel {
     }
 }
 
-/// Transition into this panel (reserved for phase 2).
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Transition into this panel from the one before: "Dissolve", "Wipe" or "Slide" over `frames`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Transition {
     pub kind: String,
     pub frames: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelPdfOverride {
+    pub customized: bool,
+    pub export_to_pdf: bool,
+    pub force_new_page: bool,
+    pub full_page: bool,
+    pub max_height_pct: u32,
+    pub expand: bool,
+    pub zoom_pct: u32,
+    pub export_all_captions: bool,
+    /// Selected captions: [Dialogue, Action Notes, Slugging, Notes]
+    pub fields: [bool; 4],
+    pub spread_captions: bool,
+    pub font_scale_pct: u32,
+    pub shrink_to_fit: bool,
+    pub export_sketch: bool,
+}
+
+impl Default for PanelPdfOverride {
+    fn default() -> Self {
+        Self {
+            customized: false,
+            export_to_pdf: true,
+            force_new_page: false,
+            full_page: false,
+            max_height_pct: 60,
+            expand: false,
+            zoom_pct: 85,
+            export_all_captions: true,
+            fields: [true; 4],
+            spread_captions: false,
+            font_scale_pct: 100,
+            shrink_to_fit: false,
+            export_sketch: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -308,11 +555,28 @@ pub struct Panel {
     pub layers: Vec<Layer>,
     #[serde(default)]
     pub camera_keys: Vec<CameraKey>,
+    /// Ease In / Ease Out of the camera move, in frames
+    #[serde(default)]
+    pub camera_ease_in: u32,
+    #[serde(default)]
+    pub camera_ease_out: u32,
     #[serde(default)]
     pub transition: Option<Transition>,
     /// Track changes flag (reserved for phase 3).
     #[serde(default)]
     pub revised: bool,
+    #[serde(default)]
+    pub pdf: PanelPdfOverride,
+    /// alignment guides of this panel (each panel has its own)
+    #[serde(default)]
+    pub guides: Vec<Guide>,
+}
+
+/// An alignment guide: a horizontal or vertical ruler across the stage (canvas pixels).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Guide {
+    pub vertical: bool,
+    pub pos: f32,
 }
 
 impl Panel {
@@ -326,8 +590,12 @@ impl Panel {
             notes: String::new(),
             layers: vec![Layer::vector("A"), Layer::vector("BG")],
             camera_keys: vec![],
+            camera_ease_in: 0,
+            camera_ease_out: 0,
             transition: None,
             revised: false,
+            pdf: PanelPdfOverride::default(),
+            guides: vec![],
         }
     }
     /// A copy with fresh ids; drawings are shared until one of them is edited.
@@ -474,7 +742,31 @@ pub struct AudioTrack {
     pub name: String,
     #[serde(default)]
     pub muted: bool,
+    /// Solo: while any track is soloed, only soloed tracks are heard
+    #[serde(default)]
+    pub solo: bool,
+    /// Locked: its clips can't be moved, trimmed or deleted
+    #[serde(default)]
+    pub locked: bool,
     pub clips: Vec<AudioClip>,
+}
+
+/// A picture on the video track of the animatic (shown full frame over the panels).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VideoClip {
+    pub id: Id,
+    pub name: String,
+    /// first frame on the timeline, and how many frames it shows
+    pub start: u32,
+    pub len: u32,
+    pub w: u32,
+    pub h: u32,
+    /// picture blob in a saved file
+    #[serde(default)]
+    pub blob: Option<u32>,
+    /// RGBA, w x h
+    #[serde(skip)]
+    pub px: Option<Arc<Vec<u8>>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -505,6 +797,9 @@ pub struct Project {
     pub sources: Vec<AudioSource>,
     #[serde(default)]
     pub format_version: u32,
+    /// the video track (V1): pictures placed over the panels in the animatic
+    #[serde(default)]
+    pub video_clips: Vec<VideoClip>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -526,14 +821,15 @@ impl Project {
                 id: new_id(),
                 name: "Sequence 1".into(),
                 act: String::new(),
-                scenes: vec![Scene { id: new_id(), name: "1".into(), panels: vec![Panel::new(fps)] }],
+                scenes: vec![Scene { id: new_id(), name: scene_label(SCENE_INCREMENT.load(Ordering::Relaxed).max(1)), panels: vec![Panel::new(new_panel_frames(fps))] }],
             }],
             audio_tracks: vec![
-                AudioTrack { id: new_id(), name: "A1".into(), muted: false, clips: vec![] },
-                AudioTrack { id: new_id(), name: "A2".into(), muted: false, clips: vec![] },
+                AudioTrack { id: new_id(), name: "A1".into(), muted: false, solo: false, locked: false, clips: vec![] },
+                AudioTrack { id: new_id(), name: "A2".into(), muted: false, solo: false, locked: false, clips: vec![] },
             ],
             sources: vec![],
             format_version: 1,
+            video_clips: vec![],
         }
     }
 
@@ -641,7 +937,7 @@ impl Project {
     pub fn add_panel_after(&mut self, id: Id) -> Id {
         let fps = self.fps;
         let r = self.find(id).unwrap();
-        let mut np = Panel::new(fps);
+        let mut np = Panel::new(new_panel_frames(fps));
         // Keep the same layer names as the panel we came from.
         let src = self.panel_at(r);
         np.layers = src
@@ -657,6 +953,8 @@ impl Project {
                 n.parent = l.parent;
                 n.visible = l.visible;
                 n.opacity = l.opacity;
+                n.density = l.density;
+                n.background = l.background;
                 n
             })
             .collect();
@@ -730,23 +1028,29 @@ impl Project {
 
     // ---------- scene operations ----------
 
+    pub fn next_scene_name_pub(&self) -> String {
+        self.next_scene_name()
+    }
+
     fn next_scene_name(&self) -> String {
         let mut max = 0;
         for s in &self.sequences {
             for c in &s.scenes {
-                if let Ok(n) = c.name.trim().parse::<u32>() {
+                if let Ok(n) = c.name.trim().parse::<u64>() {
                     max = max.max(n);
                 }
             }
         }
-        format!("{}", max + 1)
+        let inc = SCENE_INCREMENT.load(Ordering::Relaxed).max(1);
+        // next multiple of the increment after the highest number
+        scene_label((max / inc + 1) * inc)
     }
 
     /// New scene with one empty panel right after the scene holding `id`.
     pub fn new_scene_after(&mut self, id: Id) -> Id {
         let r = self.find(id).unwrap();
         let name = self.next_scene_name();
-        let p = Panel::new(self.fps);
+        let p = Panel::new(new_panel_frames(self.fps));
         let pid = p.id;
         self.sequences[r.seq].scenes.insert(r.scene + 1, Scene { id: new_id(), name, panels: vec![p] });
         pid
@@ -850,11 +1154,12 @@ impl Project {
     }
 
     pub fn renumber_scenes(&mut self) {
-        let mut n = 1;
+        let inc = SCENE_INCREMENT.load(Ordering::Relaxed).max(1);
+        let mut n = inc;
         for s in self.sequences.iter_mut() {
             for c in s.scenes.iter_mut() {
-                c.name = format!("{}", n);
-                n += 1;
+                c.name = scene_label(n);
+                n += inc;
             }
         }
     }

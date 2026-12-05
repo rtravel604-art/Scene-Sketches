@@ -85,20 +85,10 @@ impl App {
         self.touch();
     }
 
-    pub fn cam_reset(&mut self) {
-        if self.panel().camera_keys.is_empty() {
-            return;
-        }
-        self.checkpoint();
-        self.panel_mut().camera_keys.clear();
-        self.touch();
-        self.say("Camera reset for this panel");
-    }
-
     /// Camera frame corners on screen for a camera.
     pub fn cam_corners(&self, c: &CameraKey) -> [Vec2; 4] {
         let (w, h) = (self.proj.width as f32, self.proj.height as f32);
-        let (hw, hh) = (w / 2.0 / c.zoom.max(0.01), h / 2.0 / c.zoom.max(0.01));
+        let (hw, hh) = (w / 2.0 / c.eff_zoom(), h / 2.0 / c.eff_zoom());
         let (s, co) = c.rotation.sin_cos();
         let pt = |dx: f32, dy: f32| self.view.to_screen(vec2(c.x + dx * co - dy * s, c.y + dx * s + dy * co));
         [pt(-hw, -hh), pt(hw, -hh), pt(hw, hh), pt(-hw, hh)]
@@ -111,7 +101,8 @@ impl App {
     }
 
     pub fn camera_overlay(&mut self, ui: &mut Ui) {
-        if self.playing || (self.tool != Tool::Camera && self.panel().camera_keys.is_empty()) {
+        let extras = self.stage_opts.cam_label || self.stage_opts.cam_mask || self.stage_opts.cam_path;
+        if self.playing || (self.tool != Tool::Camera && self.panel().camera_keys.is_empty() && !self.prefs.on(crate::prefs::Pref::CameraFrameAlways) && !extras) {
             return;
         }
         let cam = self.current_camera();
@@ -135,6 +126,9 @@ impl App {
             draw_line(top.x, top.y, rh.x, rh.y, 1.0, col);
             draw_circle(rh.x, rh.y, 5.0, WHITE);
             draw_circle_lines(rh.x, rh.y, 5.0, 1.5, col);
+        }
+        // Camera Label (Stage view bar) - always there with the Camera tool
+        if self.tool == Tool::Camera || self.stage_opts.cam_label {
             let keyed = self.panel().camera_keys.iter().any(|k| k.frame == self.cam_local_frame());
             let label = format!("Camera  frame {}{}", self.cam_local_frame() + 1, if keyed { "  (keyframe)" } else { "" });
             ui.text(&label, c[0].x + 4.0, c[0].y - 6.0, 12.0, col);

@@ -50,11 +50,11 @@ fn layout(zones: &[(Zone, &[View], usize, f32)], center: Center, chrome: bool, c
             None => ZoneState { zone: z, views: vec![], active: 0, size: 0.0 },
         });
     }
-    Layout { zones: all, floats: vec![], center, chrome, camera_view }
+    Layout { zones: all, floats: vec![], center, chrome, camera_view, toolbars: crate::docking::default_toolbars(), titles: vec![], layers_folded: false }
 }
 
 pub fn builtin(name: &str) -> Option<Layout> {
-    let right = [View::Panel, View::Storyboard, View::ToolProps, View::Colour, View::Find];
+    let right = [View::Panel, View::Storyboard, View::ToolProps, View::Colour];
     Some(match name {
         "Drawing" => Layout::default(),
         "Timeline" => layout(
@@ -63,11 +63,11 @@ pub fn builtin(name: &str) -> Option<Layout> {
             true,
             false,
         ),
-        "Overview" => layout(&[(Zone::Right, &[View::Panel, View::Storyboard, View::Find], 0, 380.0)], Center::Overview, true, false),
-        "Horizontal" => layout(&[(Zone::Right, &[View::Storyboard, View::Find], 0, 300.0)], Center::Horizontal, true, false),
-        "Vertical" => layout(&[(Zone::Right, &[View::Storyboard, View::Find], 0, 300.0)], Center::Vertical, true, false),
+        "Overview" => layout(&[(Zone::Right, &[View::Panel, View::Storyboard], 0, 380.0)], Center::Overview, true, false),
+        "Horizontal" => layout(&[(Zone::Right, &[View::Storyboard], 0, 300.0)], Center::Horizontal, true, false),
+        "Vertical" => layout(&[(Zone::Right, &[View::Storyboard], 0, 300.0)], Center::Vertical, true, false),
         "Pitch Mode" => layout(&[], Center::Pitch, false, false),
-        "PDF View" => layout(&[(Zone::Right, &[View::PdfOptions, View::Storyboard], 0, 320.0)], Center::PdfPreview, true, false),
+        "PDF View" => layout(&[(Zone::Right, &[View::PdfOptions, View::PdfExport, View::Storyboard], 0, 320.0)], Center::PdfPreview, true, false),
         "3D View" => layout(
             &[
                 (Zone::Left, &[View::Tools], 0, 40.0),
@@ -114,6 +114,7 @@ impl App {
             self.workspace_prev = self.workspace_name.clone();
         }
         self.docking.layout = l;
+        self.docking.layout.repair();
         self.docking.drag = None;
         self.workspace_name = name.to_string();
         self.fit_pending = true;
@@ -230,7 +231,12 @@ impl App {
         let corners = [pt(0.0, 0.0), pt(w as f32, 0.0), pt(w as f32, h as f32), pt(0.0, h as f32)];
         for (li, op) in p.render_stack() {
             if let Some(t) = self.tex.get(&p.layers[li], w, h) {
+                let pm = self.tex.premultiply;
+                crate::stage::layer_material(pm);
                 quad(Some(&t), corners, Color::new(1.0, 1.0, 1.0, op));
+                if pm {
+                    crate::stage::layer_material(false);
+                }
             }
         }
     }
@@ -347,11 +353,21 @@ impl App {
 
     /// Pitch Mode: the board full screen, shot through the camera while playing.
     fn pitch(&mut self, ui: &mut Ui, r: Rect) {
+        use crate::prefs::Pref;
         ui.drawn.insert("pitch");
-        draw_rectangle(r.x, r.y, r.w, r.h, BLACK);
+        // Preferences > Pitch Mode: background, controls bar, dialogue
+        let bg = match self.prefs.get(Pref::PitchBackground) as usize {
+            1 => Color::new(0.16, 0.16, 0.16, 1.0),
+            2 => WHITE,
+            _ => BLACK,
+        };
+        let show_bar = self.prefs.on(Pref::PitchControls);
+        let show_dialogue = self.prefs.on(Pref::PitchDialogue);
+        draw_rectangle(r.x, r.y, r.w, r.h, bg);
         let (pw, ph) = (self.proj.width as f32, self.proj.height as f32);
-        let bar_h = 56.0;
-        let avail = Rect::new(r.x, r.y, r.w, r.h - bar_h);
+        let bar_h = if show_bar { 56.0 } else { 0.0 };
+        let cap_h = if show_dialogue && !show_bar { 40.0 } else { 0.0 };
+        let avail = Rect::new(r.x, r.y, r.w, r.h - bar_h - cap_h);
         let s = (avail.w / pw).min(avail.h / ph);
         let img = Rect::new(avail.x + (avail.w - pw * s) / 2.0, avail.y + (avail.h - ph * s) / 2.0, pw * s, ph * s);
         let cam = self.current_camera();
@@ -359,10 +375,24 @@ impl App {
         ui.clip(Some(img));
         self.draw_panel_image(id, img, Some(cam));
         ui.clip(None);
+        let mut cmd = None;
+        let d = self.panel().dialogue.replace('\n', " ");
+        if !show_bar {
+            if show_dialogue && !d.is_empty() {
+                let t = ui.fit(&format!("\u{201C}{d}\u{201D}"), 18.0, r.w - 40.0);
+                let tw = ui.measure(&t, 18.0);
+                let col = if self.prefs.get(Pref::PitchBackground) as usize == 2 { BLACK } else { Color::new(0.9, 0.9, 0.8, 1.0) };
+                ui.text(&t, r.x + (r.w - tw) / 2.0, r.y + r.h - 14.0, 18.0, col);
+            }
+            if ui.inp.key(KeyCode::Escape) && ui.focus == 0 {
+                let back = if self.workspace_prev == "Pitch Mode" { "Drawing".to_string() } else { self.workspace_prev.clone() };
+                self.docking.pending = Some(back);
+            }
+            return;
+        }
         // the small control strip
         let b = Rect::new(r.x, r.y + r.h - bar_h, r.w, bar_h);
         draw_rectangle(b.x, b.y, b.w, b.h, Color::new(0.08, 0.08, 0.08, 1.0));
-        let mut cmd = None;
         let mut x = b.x + 16.0;
         for (key, icon, c) in [("pitch_prev", Icon::Prev, Cmd::PrevPanel), ("pitch_play", if self.playing { Icon::Pause } else { Icon::Play }, Cmd::Play), ("pitch_next", Icon::Next, Cmd::NextPanel)] {
             if ui.icon_button_col(key, Rect::new(x, b.y + 12.0, 36.0, 32.0), icon, "", false, WHITE) {
@@ -375,8 +405,7 @@ impl App {
             let t = format!("Scene {}  Panel {}/{}", sc.name, pr.panel + 1, sc.panels.len());
             ui.text_bold(&t, x + 12.0, b.y + 24.0, 14.0, WHITE);
         }
-        let d = self.panel().dialogue.replace('\n', " ");
-        if !d.is_empty() {
+        if show_dialogue && !d.is_empty() {
             let t = ui.fit(&format!("\u{201C}{d}\u{201D}"), 15.0, b.w - x - 340.0);
             ui.text(&t, x + 12.0, b.y + 44.0, 15.0, Color::new(0.9, 0.9, 0.8, 1.0));
         }
@@ -409,7 +438,7 @@ impl App {
             self.board_page += 1;
         }
         if ui.button("pdf_export", Rect::new(r.x + r.w - 130.0, r.y + 4.0, 120.0, 22.0), "Export PDF...", true) {
-            self.run(Cmd::ExportPdf);
+            self.run(Cmd::ExportPdfDialog);
         }
         // page in points (Letter landscape) scaled into the area
         let (pw, ph) = (792.0f32, 612.0f32);
@@ -489,40 +518,20 @@ impl App {
         }
     }
 
-    /// PDF Settings view: panels per page and which captions to print.
+    /// Panel PDF Options & Page layout settings view.
     pub fn pdf_options_view(&mut self, ui: &mut Ui, r: Rect) {
         let mut y = r.y;
-        ui.text_bold("Page layout", r.x, y + 14.0, 13.0, C_TEXT);
-        y += 24.0;
-        ui.text("Panels per page", r.x, y + 15.0, 12.0, C_DIM);
-        let mut x = r.x + 110.0;
+        ui.text("Panels/page:", r.x, y + 15.0, 12.0, C_DIM);
+        let mut x = r.x + 86.0;
         for n in [2usize, 3, 4] {
-            if ui.button(&format!("pdf_per_page_{n}"), Rect::new(x, y, 40.0, 22.0), &n.to_string(), self.pdf_opts.per_page == n) {
+            if ui.button(&format!("pdf_per_page_{n}"), Rect::new(x, y, 36.0, 22.0), &n.to_string(), self.pdf_opts.per_page == n) {
                 self.pdf_opts.per_page = n;
                 self.board_page = 0;
             }
-            x += 44.0;
+            x += 40.0;
         }
-        y += 34.0;
-        ui.text_bold("Captions to print", r.x, y + 14.0, 13.0, C_TEXT);
-        y += 24.0;
-        for (i, n) in ["Dialogue", "Action Notes", "Slugging", "Notes"].iter().enumerate() {
-            let mut v = self.pdf_opts.fields[i];
-            if ui.checkbox(&format!("pdf_field_{i}"), Rect::new(r.x, y, r.w, 20.0), n, &mut v) {
-                self.pdf_opts.fields[i] = v;
-            }
-            y += 24.0;
-        }
-        y += 10.0;
-        if ui.button("pdf_export_side", Rect::new(r.x, y, 140.0, 26.0), "Export PDF...", true) {
-            self.run(Cmd::ExportPdf);
-        }
-        y += 40.0;
-        let tip = "The preview shows the pages exactly as they will be laid out: US Letter landscape, project name and page numbers at the top.";
-        for (a, b) in ui.wrap_lines(tip, r.w, 12.0) {
-            ui.text(&tip[a..b], r.x, y + 12.0, 12.0, C_DIM);
-            y += 16.0;
-        }
+        y += 28.0;
+        self.panel_pdf_options_view(ui, Rect::new(r.x, y, r.w, (r.h - 28.0).max(200.0)));
     }
 
     /// Top view: the drawing seen from above with the camera in front of it.
@@ -544,7 +553,7 @@ impl App {
         let cam = self.current_camera();
         let frustum = |c: &CameraKey, col: Color, th: f32| {
             let p = to_screen(c);
-            let half = wf / 2.0 / c.zoom.max(0.05);
+            let half = wf / 2.0 / c.eff_zoom();
             draw_line(p.x, p.y, x0 + (c.x - half) * s, plane_y, th, col);
             draw_line(p.x, p.y, x0 + (c.x + half) * s, plane_y, th, col);
             draw_line(x0 + (c.x - half) * s, plane_y, x0 + (c.x + half) * s, plane_y, th + 1.0, col);

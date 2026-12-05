@@ -10,13 +10,19 @@ use macroquad::prelude::*;
 use std::sync::Arc;
 
 pub enum CDrag {
-    Points { start: Vec2, orig: Arc<Vec<VStroke>> },
+    /// moving the selected points; `lead` is the point grabbed (it snaps), with where it started
+    Points { start: Vec2, orig: Arc<Vec<VStroke>>, lead: Option<(Id, usize, Vec2)> },
     Handle { stroke: Id, idx: usize, out: bool, orig: Arc<Vec<VStroke>> },
     Bend { stroke: Id, seg: usize, t: f32, start: Vec2, orig: Arc<Vec<VStroke>> },
-    Region { start: Vec2 },
+    /// lasso or marquee (Alt: the other one for this selection); Shift+Alt takes points out
+    Region { start: Vec2, marquee: bool, remove: bool },
 }
 
-#[derive(Default)]
+/// Snapping grid spacing (canvas px) for Snap to Grid. Estimated.
+pub const GRID_STEP: f32 = 40.0;
+/// How close (screen px) a dragged point must come to snap. Estimated.
+pub const SNAP_PX: f32 = 10.0;
+
 pub struct Contour {
     pub panel: Id,
     pub layer: Id,
@@ -29,6 +35,36 @@ pub struct Contour {
     pub drag: Option<CDrag>,
     pub region: Vec<Vec2>,
     pub moved: bool,
+    /// Snapping on/off, and which kinds are on (kept while snapping is off)
+    pub snap: bool,
+    pub snap_contour: bool,
+    pub snap_align: bool,
+    pub snap_grid: bool,
+    /// while dragging: where the point snapped, and the alignment guides shown (vertical?, at)
+    pub snap_mark: Option<Vec2>,
+    pub guides: Vec<(bool, f32)>,
+}
+
+impl Default for Contour {
+    fn default() -> Self {
+        Contour {
+            panel: Id::default(),
+            layer: Id::default(),
+            strokes: vec![],
+            points: vec![],
+            marquee: false,
+            tip_flat: false,
+            drag: None,
+            region: vec![],
+            moved: false,
+            snap: true,
+            snap_contour: true,
+            snap_align: false,
+            snap_grid: false,
+            snap_mark: None,
+            guides: vec![],
+        }
+    }
 }
 
 impl Contour {
@@ -62,12 +98,12 @@ impl App {
 
     /// Replace the active layer's lines and redraw it.
     pub fn set_layer_strokes(&mut self, v: Vec<VStroke>) {
-        let (w, h) = (self.proj.width, self.proj.height);
         let (sel, layer) = (self.sel, self.layer);
         if let Some(l) = self.proj.panel_mut(sel).and_then(|p| p.layer_mut(layer)) {
             l.strokes = Arc::new(v);
-            vector::rerender(l, w, h);
         }
+        // right away or in the background (Preferences > Display > Rendering)
+        self.redraw_layer(sel, layer);
     }
 
     pub fn contour_input(&mut self, ui: &mut Ui, over: bool, cm: Vec2) {
@@ -103,7 +139,8 @@ impl App {
                         self.contour.points.push((sid, i));
                     }
                     self.checkpoint();
-                    self.contour.drag = Some(CDrag::Points { start: cm, orig: strokes.clone() });
+                    let lead = Some((sid, i, vec2(s.points[i].x, s.points[i].y)));
+                    self.contour.drag = Some(CDrag::Points { start: cm, orig: strokes.clone(), lead });
                     return;
                 }
             }
@@ -120,7 +157,8 @@ impl App {
                             self.set_layer_strokes(v);
                             self.contour.points = vec![(sid, ni)];
                             self.contour.moved = true;
-                            self.contour.drag = Some(CDrag::Points { start: cm, orig: self.layer_strokes() });
+                            let lead = self.layer_strokes().iter().find(|x| x.id == sid).and_then(|x| x.points.get(ni)).map(|p| (sid, ni, vec2(p.x, p.y)));
+                            self.contour.drag = Some(CDrag::Points { start: cm, orig: self.layer_strokes(), lead });
                             self.say("Point added");
                         } else {
                             self.contour.drag = Some(CDrag::Bend { stroke: sid, seg, t, start: cm, orig: strokes.clone() });
@@ -142,13 +180,15 @@ impl App {
                     return;
                 }
             }
-            // 5. empty space: lasso or marquee
+            // 5. empty space: lasso or marquee (Alt: the other one; Shift adds; Shift+Alt takes out)
+            let remove = inp.shift && inp.alt;
             if !inp.shift {
                 self.contour.strokes.clear();
                 self.contour.points.clear();
             }
+            let marquee = self.contour.marquee ^ (inp.alt && !inp.shift);
             self.contour.region = vec![cm];
-            self.contour.drag = Some(CDrag::Region { start: cm });
+            self.contour.drag = Some(CDrag::Region { start: cm, marquee, remove });
             if strokes.is_empty() {
                 self.say("No editable lines on this layer. Lines drawn with the brush, pencil, eraser, stamp and shape tools can be reshaped here.");
             }
@@ -159,10 +199,19 @@ impl App {
         }
         if inp.down[0] {
             match self.contour.drag.as_ref().unwrap() {
-                CDrag::Points { start, orig } => {
-                    let d = cm - *start;
+                CDrag::Points { start, orig, lead } => {
+                    let (start, orig, lead) = (*start, orig.clone(), *lead);
+                    let mut d = cm - start;
+                    // Snapping: the grabbed point snaps; the other selected points move with it
+                    self.contour.snap_mark = None;
+                    self.contour.guides.clear();
+                    if let Some((lsid, li, p0)) = lead {
+                        let target = p0 + d;
+                        let snapped = self.contour_snap(target, &orig, lsid, li);
+                        d = snapped - p0;
+                    }
                     if d.length() > 0.0 {
-                        let mut v = (**orig).clone();
+                        let mut v = (*orig).clone();
                         for &(sid, i) in &self.contour.points {
                             if let Some(p) = v.iter_mut().find(|s| s.id == sid).and_then(|s| s.points.get_mut(i)) {
                                 p.x += d.x;
@@ -204,8 +253,8 @@ impl App {
                         self.set_layer_strokes(v);
                     }
                 }
-                CDrag::Region { start } => {
-                    if self.contour.marquee {
+                CDrag::Region { start, marquee, .. } => {
+                    if *marquee {
                         self.contour.region = vec![*start, cm];
                     } else if self.contour.region.last().map(|l| l.distance(cm) > 2.0 / self.view.zoom).unwrap_or(true) {
                         self.contour.region.push(cm);
@@ -216,11 +265,13 @@ impl App {
         }
         // released
         let drag = self.contour.drag.take().unwrap();
+        self.contour.snap_mark = None;
+        self.contour.guides.clear();
         match drag {
-            CDrag::Region { .. } => {
+            CDrag::Region { marquee, remove, .. } => {
                 let region = std::mem::take(&mut self.contour.region);
                 let inside = |p: Vec2| -> bool {
-                    if self.contour.marquee {
+                    if marquee {
                         if region.len() < 2 {
                             return false;
                         }
@@ -244,13 +295,26 @@ impl App {
                     }
                 };
                 for s in strokes.iter().filter(|s| s.kind != StrokeKind::Fill) {
+                    if remove {
+                        // Shift+Alt: the points inside leave the selection
+                        self.contour.points.retain(|(sid, i)| *sid != s.id || !s.points.get(*i).map(|p| inside(vec2(p.x, p.y))).unwrap_or(false));
+                        continue;
+                    }
+                    let mut any = false;
                     for (i, p) in s.points.iter().enumerate() {
-                        if inside(vec2(p.x, p.y)) && !self.contour.points.contains(&(s.id, i)) {
-                            self.contour.points.push((s.id, i));
-                            if !self.contour.strokes.contains(&s.id) {
-                                self.contour.strokes.push(s.id);
+                        if inside(vec2(p.x, p.y)) {
+                            any = true;
+                            if !self.contour.points.contains(&(s.id, i)) {
+                                self.contour.points.push((s.id, i));
                             }
                         }
+                    }
+                    // a line the shape takes in (or passes through) is selected even without a point inside
+                    if !any {
+                        any = vector::flatten(s).iter().any(|q| inside(vec2(q.0, q.1)));
+                    }
+                    if any && !self.contour.strokes.contains(&s.id) {
+                        self.contour.strokes.push(s.id);
                     }
                 }
             }
@@ -303,16 +367,148 @@ impl App {
             }
         }
         let r = &self.contour.region;
-        if self.contour.marquee && r.len() == 2 {
+        let marquee = matches!(self.contour.drag, Some(CDrag::Region { marquee: true, .. }));
+        if marquee && r.len() == 2 {
             let (a, b) = (self.view.to_screen(r[0]), self.view.to_screen(r[1]));
             draw_rectangle_lines(a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs(), 1.0, blue);
-        } else if r.len() > 1 {
-            for i in 0..r.len() {
-                let a = self.view.to_screen(r[i]);
-                let b = self.view.to_screen(r[(i + 1) % r.len()]);
-                draw_line(a.x, a.y, b.x, b.y, 1.0, blue);
+        } else if !marquee && !r.is_empty() {
+            // the freehand lasso path, up to the pointer (no straight line back to the start)
+            let mut pts: Vec<Vec2> = r.iter().map(|p| self.view.to_screen(*p)).collect();
+            if ui.inp.down[0] {
+                pts.push(ui.inp.mouse);
+            }
+            for k in 1..pts.len() {
+                draw_line(pts[k - 1].x, pts[k - 1].y, pts[k].x, pts[k].y, 1.5, blue);
             }
         }
+        // snapping: where the point snapped, and the temporary alignment rulers
+        let st = self.stage;
+        let orange = Color::new(0.95, 0.55, 0.1, 0.9);
+        for (vertical, at) in &self.contour.guides {
+            let p = self.view.to_screen(if *vertical { vec2(*at, 0.0) } else { vec2(0.0, *at) });
+            if *vertical {
+                draw_line(p.x, st.y, p.x, st.y + st.h, 1.0, orange);
+            } else {
+                draw_line(st.x, p.y, st.x + st.w, p.y, 1.0, orange);
+            }
+        }
+        if let Some(m) = self.contour.snap_mark {
+            let q = self.view.to_screen(m);
+            draw_circle_lines(q.x, q.y, 6.0, 1.5, Color::new(0.2, 0.75, 0.3, 1.0));
+        }
+    }
+
+    /// Snap to Grid: the grid shows on the stage while it is on.
+    pub fn contour_grid(&self) {
+        if !(self.contour.snap && self.contour.snap_grid) {
+            return;
+        }
+        let (w, h) = (self.proj.width as f32, self.proj.height as f32);
+        let col = Color::new(0.3, 0.55, 0.9, 0.25);
+        let mut x = 0.0;
+        while x <= w {
+            let (a, b) = (self.view.to_screen(vec2(x, 0.0)), self.view.to_screen(vec2(x, h)));
+            draw_line(a.x, a.y, b.x, b.y, 1.0, col);
+            x += GRID_STEP;
+        }
+        let mut y = 0.0;
+        while y <= h {
+            let (a, b) = (self.view.to_screen(vec2(0.0, y)), self.view.to_screen(vec2(w, y)));
+            draw_line(a.x, a.y, b.x, b.y, 1.0, col);
+            y += GRID_STEP;
+        }
+    }
+
+    /// Snapping for a dragged point: Snap to Contour (another point, then any line), Snap and Align
+    /// (line up with other points, with temporary guides), Snap to Grid. Returns where it goes.
+    pub fn contour_snap(&mut self, target: Vec2, strokes: &[VStroke], lead_sid: Id, lead_i: usize) -> Vec2 {
+        if !self.contour.snap {
+            return target;
+        }
+        let tol = SNAP_PX / self.view.zoom.max(0.05);
+        // points that move with the drag don't snap to themselves
+        let moving = |sid: Id, i: usize| (sid == lead_sid && i == lead_i) || self.contour.points.contains(&(sid, i));
+        let lines = || strokes.iter().filter(|s| !matches!(s.kind, StrokeKind::Fill | StrokeKind::Gap));
+        if self.contour.snap_contour {
+            // another control point first (joins lines end to end)
+            let mut best: Option<(f32, Vec2)> = None;
+            for s in lines() {
+                for (i, p) in s.points.iter().enumerate() {
+                    if moving(s.id, i) {
+                        continue;
+                    }
+                    let d = vec2(p.x, p.y).distance(target);
+                    if d < tol && best.map(|b| d < b.0).unwrap_or(true) {
+                        best = Some((d, vec2(p.x, p.y)));
+                    }
+                }
+            }
+            // then the nearest place on another line's contour
+            if best.is_none() {
+                for s in lines().filter(|s| s.id != lead_sid) {
+                    if let Some((seg, t, d)) = vector::nearest_on(s, target.x, target.y) {
+                        if d < tol && best.map(|b| d < b.0).unwrap_or(true) {
+                            let p = vector::bez(&vector::seg_ctrl(s, seg), t);
+                            best = Some((d, vec2(p.0, p.1)));
+                        }
+                    }
+                }
+            }
+            if let Some((_, p)) = best {
+                self.contour.snap_mark = Some(p);
+                return p;
+            }
+        }
+        let mut out = target;
+        let mut done = (false, false);
+        // Snap to Alignment Guides (shared by every tool that snaps)
+        if self.guides_snap() {
+            let g = self.snap_point_to_guides(target);
+            if g != target {
+                done = (g.x != target.x, g.y != target.y);
+                out = g;
+            }
+        }
+        if self.contour.snap_align {
+            // line up with other points: vertical and horizontal guides
+            let (mut bx, mut by): (Option<(f32, f32)>, Option<(f32, f32)>) = (None, None);
+            for s in lines() {
+                for (i, p) in s.points.iter().enumerate() {
+                    if moving(s.id, i) {
+                        continue;
+                    }
+                    let (dx, dy) = ((p.x - target.x).abs(), (p.y - target.y).abs());
+                    if dx < tol && bx.map(|b| dx < b.0).unwrap_or(true) {
+                        bx = Some((dx, p.x));
+                    }
+                    if dy < tol && by.map(|b| dy < b.0).unwrap_or(true) {
+                        by = Some((dy, p.y));
+                    }
+                }
+            }
+            if let Some((_, x)) = bx {
+                out.x = x;
+                done.0 = true;
+                self.contour.guides.push((true, x));
+            }
+            if let Some((_, y)) = by {
+                out.y = y;
+                done.1 = true;
+                self.contour.guides.push((false, y));
+            }
+        }
+        if self.contour.snap_grid {
+            if !done.0 {
+                out.x = (out.x / GRID_STEP).round() * GRID_STEP;
+            }
+            if !done.1 {
+                out.y = (out.y / GRID_STEP).round() * GRID_STEP;
+            }
+        }
+        if out != target {
+            self.contour.snap_mark = Some(out);
+        }
+        out
     }
 
     /// Remove selected points (or whole selected lines when no point is picked).

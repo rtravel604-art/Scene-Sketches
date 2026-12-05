@@ -22,6 +22,8 @@ pub const C_BLUE: Color = Color::new(0.27, 0.58, 0.93, 1.0);
 pub const C_RED: Color = Color::new(0.80, 0.20, 0.17, 1.0);
 pub const C_STAGE: Color = Color::new(0.93, 0.93, 0.93, 1.0);
 pub const C_YELLOW: Color = Color::new(0.98, 0.82, 0.25, 1.0);
+/// Icons of buttons that can't be used right now (colourful icons get a dark veil too).
+pub const C_DISABLED: Color = Color::new(0.45, 0.45, 0.45, 1.0);
 
 pub fn hid(s: &str) -> u64 {
     let mut h: u64 = 1469598103934665603;
@@ -154,6 +156,8 @@ pub struct Ui {
     char_w: HashMap<(char, u16), f32>,
     pub want_cursor: miniquad::CursorIcon,
     pub edit_buf: String,
+    /// tooltips on/off (Preferences > Interface)
+    pub tooltips: bool,
 }
 
 impl Ui {
@@ -194,6 +198,7 @@ impl Ui {
             char_w: HashMap::new(),
             want_cursor: miniquad::CursorIcon::Default,
             edit_buf: String::new(),
+            tooltips: true,
         }
     }
 
@@ -251,6 +256,9 @@ impl Ui {
         false
     }
     pub fn tip(&mut self, id: u64, text: &str) {
+        if !self.tooltips {
+            return;
+        }
         if self.hover_id == id && self.hover_this == id && self.inp.time - self.hover_since > 0.55 && self.active == 0 {
             self.tooltip = Some((text.to_string(), self.inp.mouse + vec2(12.0, 18.0)));
         }
@@ -262,6 +270,10 @@ impl Ui {
     }
     pub fn text_bold(&self, s: &str, x: f32, baseline: f32, size: f32, color: Color) {
         draw_text_ex(s, x.round(), baseline.round(), TextParams { font: self.bold.as_ref(), font_size: size as u16, color, ..Default::default() });
+    }
+    /// Vertical text reading top-to-bottom (rotated 90° clockwise).
+    pub fn text_vertical(&self, s: &str, x: f32, y: f32, size: f32, color: Color) {
+        draw_text_ex(s, x.round(), y.round(), TextParams { font: self.font.as_ref(), font_size: size as u16, rotation: std::f32::consts::FRAC_PI_2, color, ..Default::default() });
     }
     pub fn measure(&mut self, s: &str, size: f32) -> f32 {
         let mut w = 0.0;
@@ -337,6 +349,10 @@ impl Ui {
             draw_rectangle(r.x, r.y, r.w, r.h, C_HOVER);
         }
         draw_icon(icon, r, if on { WHITE } else { col });
+        if !on && col == C_DISABLED {
+            // icons drawn in their own colours (gradient, colour pot...) dim too
+            draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0.16, 0.16, 0.16, 0.6));
+        }
         self.rects.insert(key.to_string(), r);
         self.tip(id, tip);
         self.clicked(id, r)
@@ -812,6 +828,47 @@ pub enum Icon {
     NewScene,
     SplitScene,
     Onion,
+    LightTable,
+    // Stage view bar
+    ThumbMode,
+    FieldGrid,
+    ActionSafe,
+    TitleSafe,
+    Safe43,
+    Area43,
+    CamMask,
+    PropGrid,
+    Guides,
+    Overlays,
+    CamLabel,
+    CamPath,
+    ResetView,
+    ResetRot,
+    LookAt,
+    Pov,
+    // Layers panel
+    LayersFold,
+    Lock,
+    Unlock,
+    LayerLock(bool),
+    Animate,
+    VectorLayerAdd,
+    BitmapAdd,
+    /// Spread Layer Motion: one layer carried across a row of panels
+    SpreadMotion,
+    /// a bin (Delete Layers)
+    Trash,
+    // Timeline bar
+    Snap,
+    Overwrite,
+    AnimaticMode,
+    TimelineMenu,
+    OnionPrev,
+    OnionNext,
+    OnionLayer,
+    FlipForward,
+    OnionExpand,
+    BgLayer,
     ZoomIn,
     ZoomOut,
     Fit,
@@ -840,8 +897,19 @@ pub enum Icon {
     Minus,
     Search,
     Safe,
+    GuideShow,
+    GuideLock,
+    GuideClear,
+    GuideNewH,
+    GuideNewV,
     Grid,
     Merge,
+    NewSeq,
+    SmartAdd,
+    NewTrans,
+    DelTrans,
+    SelFirst,
+    PlaySel,
     Logo,
 }
 
@@ -1116,10 +1184,234 @@ pub fn draw_icon(icon: Icon, r: Rect, c: Color) {
             rect(10.0, 4.0, 5.0, 8.0);
             l((8.0, 1.0), (8.0, 15.0), 1.2);
         }
-        Icon::Onion | Icon::Logo => {
-            let col = if icon == Icon::Onion { C_YELLOW } else { c };
-            dot(8.0, 6.5, 4.8, col);
-            fill(6.0, 11.0, 4.0, 3.5, col);
+        Icon::Onion => {
+            // stacked sheets: the panel before (red) and after (green)
+            let t = 1.4 * s.max(0.8);
+            draw_rectangle_lines(o.x + 1.0 * s, o.y + 1.0 * s, 9.0 * s, 9.0 * s, t, Color::new(0.9, 0.35, 0.35, 1.0));
+            fill(3.5, 3.5, 9.0, 9.0, c);
+            draw_rectangle_lines(o.x + 6.0 * s, o.y + 6.0 * s, 9.0 * s, 9.0 * s, t, Color::new(0.35, 0.8, 0.4, 1.0));
+        }
+        Icon::OnionPrev | Icon::OnionNext => {
+            // a sheet with an arrow pointing back (red) or forward (green)
+            let prev = icon == Icon::OnionPrev;
+            let col = if prev { Color::new(0.9, 0.4, 0.4, 1.0) } else { Color::new(0.4, 0.85, 0.45, 1.0) };
+            let t = 1.4 * s.max(0.8);
+            draw_rectangle_lines(o.x + if prev { 6.0 } else { 1.0 } * s, o.y + 2.0 * s, 9.0 * s, 11.0 * s, t, col);
+            if prev {
+                tri((5.0, 4.0), (5.0, 11.0), (0.5, 7.5), c);
+            } else {
+                tri((11.0, 4.0), (11.0, 11.0), (15.5, 7.5), c);
+            }
+        }
+        Icon::OnionLayer => {
+            // layer stack with the selected layer lit
+            rect(2.0, 2.0, 12.0, 3.0);
+            fill(2.0, 6.5, 12.0, 3.0, Color::new(0.45, 0.85, 0.95, 1.0));
+            rect(2.0, 11.0, 12.0, 3.0);
+        }
+        Icon::FlipForward => {
+            rect(1.0, 3.0, 8.0, 10.0);
+            tri((9.5, 4.0), (9.5, 12.0), (15.0, 8.0), c);
+        }
+        Icon::OnionExpand => {
+            for i in 0..3 {
+                rect(0.5 + i as f32 * 2.3, 5.0, 1.8, 6.0);
+                rect(9.2 + i as f32 * 2.3, 5.0, 1.8, 6.0);
+            }
+            fill(7.2, 3.0, 1.6, 10.0, c);
+        }
+        Icon::BgLayer => {
+            // a little landscape: background layer
+            rect(1.0, 3.0, 14.0, 10.0);
+            tri((2.0, 12.0), (7.0, 6.0), (11.0, 12.0), c);
+            dot(11.5, 6.0, 1.6, c);
+        }
+        Icon::ThumbMode => {
+            fill(1.0, 2.0, 6.0, 5.0, c);
+            fill(9.0, 2.0, 6.0, 5.0, c);
+            fill(1.0, 9.0, 6.0, 5.0, c);
+            rect(9.0, 9.0, 6.0, 5.0);
+        }
+        Icon::FieldGrid => {
+            rect(1.0, 1.0, 14.0, 14.0);
+            for k in [5.6f32, 10.3] {
+                l((k, 1.0), (k, 15.0), 0.8);
+                l((1.0, k), (15.0, k), 0.8);
+            }
+        }
+        Icon::ActionSafe | Icon::TitleSafe => {
+            rect(0.5, 2.0, 15.0, 12.0);
+            let d = if icon == Icon::ActionSafe { 2.0 } else { 4.0 };
+            rect(0.5 + d, 2.0 + d * 0.8, 15.0 - 2.0 * d, 12.0 - 1.6 * d);
+        }
+        Icon::Safe43 | Icon::Area43 => {
+            rect(0.5, 2.0, 15.0, 12.0);
+            l((3.5, 2.0), (3.5, 14.0), 1.2);
+            l((12.5, 2.0), (12.5, 14.0), 1.2);
+            if icon == Icon::Safe43 {
+                rect(5.0, 4.5, 6.0, 7.0);
+            }
+        }
+        Icon::CamMask => {
+            fill(0.5, 2.0, 15.0, 12.0, Color::new(c.r, c.g, c.b, 0.5));
+            fill(4.0, 5.0, 8.0, 6.0, Color::new(0.2, 0.2, 0.2, 1.0));
+            rect(4.0, 5.0, 8.0, 6.0);
+        }
+        Icon::PropGrid => {
+            rect(0.5, 2.0, 15.0, 12.0);
+            l((5.5, 2.0), (5.5, 14.0), 0.8);
+            l((10.5, 2.0), (10.5, 14.0), 0.8);
+            l((0.5, 6.0), (15.5, 6.0), 0.8);
+            l((0.5, 10.0), (15.5, 10.0), 0.8);
+        }
+        Icon::Guides => {
+            l((1.0, 14.0), (15.0, 2.0), 1.2);
+            l((1.0, 8.0), (15.0, 8.0), 0.8);
+        }
+        Icon::Overlays => {
+            rect(1.0, 4.0, 10.0, 10.0);
+            rect(5.0, 1.0, 10.0, 10.0);
+        }
+        Icon::CamLabel => {
+            rect(0.5, 4.0, 15.0, 10.0);
+            fill(2.0, 1.0, 7.0, 2.0, c);
+        }
+        Icon::CamPath => {
+            l((1.5, 13.0), (6.0, 6.0), 1.2);
+            l((6.0, 6.0), (10.0, 9.0), 1.2);
+            l((10.0, 9.0), (14.5, 3.0), 1.2);
+            dot(1.5, 13.0, 1.8, c);
+            dot(14.5, 3.0, 1.8, c);
+        }
+        Icon::ResetView => {
+            rect(2.0, 3.0, 12.0, 10.0);
+            l((8.0, 5.0), (8.0, 11.0), 1.0);
+            l((5.0, 8.0), (11.0, 8.0), 1.0);
+        }
+        Icon::ResetRot => {
+            circ(8.0, 8.5, 5.5);
+            tri((10.0, 0.5), (14.5, 3.5), (10.0, 5.5), c);
+        }
+        Icon::LookAt => {
+            circ(8.0, 8.0, 5.0);
+            dot(8.0, 8.0, 1.8, c);
+            l((8.0, 0.5), (8.0, 3.0), 1.2);
+            l((8.0, 13.0), (8.0, 15.5), 1.2);
+            l((0.5, 8.0), (3.0, 8.0), 1.2);
+            l((13.0, 8.0), (15.5, 8.0), 1.2);
+        }
+        Icon::Pov => {
+            l((8.0, 8.0), (8.0, 1.0), 1.2);
+            l((8.0, 8.0), (15.0, 12.0), 1.2);
+            l((8.0, 8.0), (1.0, 12.0), 1.2);
+            dot(8.0, 8.0, 1.6, c);
+        }
+        Icon::LayersFold => {
+            tri((2.0, 3.0), (2.0, 13.0), (7.5, 8.0), c);
+            tri((8.5, 3.0), (8.5, 13.0), (14.0, 8.0), c);
+        }
+        Icon::LayerLock(locked) => {
+            // document sheet with yellow padlock at bottom-right corner
+            fill(1.5, 1.5, 9.0, 11.0, Color::new(0.84, 0.86, 0.90, 1.0));
+            l((1.5, 1.5), (10.5, 1.5), 1.0);
+            l((1.5, 1.5), (1.5, 12.5), 1.0);
+            let lc = Color::new(0.92, 0.76, 0.22, 1.0);
+            fill(7.5, 8.0, 7.0, 6.5, lc);
+            let lift = if locked { 0.0 } else { 1.8 };
+            draw_line(o.x + 9.0 * s, o.y + (8.0 - lift) * s, o.x + 9.0 * s, o.y + (5.5 - lift) * s, 1.4 * s, lc);
+            draw_line(o.x + 13.0 * s, o.y + 8.0 * s, o.x + 13.0 * s, o.y + (5.5 - lift) * s, 1.4 * s, lc);
+            draw_line(o.x + 9.0 * s, o.y + (5.5 - lift) * s, o.x + 13.0 * s, o.y + (5.5 - lift) * s, 1.4 * s, lc);
+        }
+        Icon::Lock | Icon::Unlock => {
+            rect(3.0, 7.0, 10.0, 8.0);
+            let lift = if icon == Icon::Unlock { 2.5 } else { 0.0 };
+            l((5.0, 7.0 - lift), (5.0, 4.0 - lift), 1.4);
+            l((11.0, 7.0), (11.0, 4.0 - lift), 1.4);
+            l((5.0, 4.0 - lift), (11.0, 4.0 - lift), 1.4);
+        }
+        Icon::Animate => {
+            // a little running figure
+            dot(9.0, 2.5, 1.8, c);
+            l((8.5, 4.5), (7.0, 9.5), 1.4);
+            l((7.0, 9.5), (4.0, 14.5), 1.4);
+            l((7.0, 9.5), (10.5, 14.5), 1.4);
+            l((8.0, 6.0), (4.0, 7.5), 1.2);
+            l((8.0, 6.0), (12.0, 7.0), 1.2);
+        }
+        Icon::VectorLayerAdd => {
+            // white vector layer sheet + shapes + blue '+' circle badge
+            fill(1.5, 1.5, 10.0, 11.0, Color::new(0.88, 0.90, 0.92, 1.0));
+            dot(5.0, 5.2, 2.0, Color::new(0.88, 0.30, 0.28, 1.0));
+            tri((5.5, 10.5), (9.5, 5.0), (10.5, 10.5), Color::new(0.92, 0.72, 0.20, 1.0));
+            dot(12.0, 11.8, 3.4, Color::new(0.24, 0.68, 0.88, 1.0));
+            draw_line(o.x + 12.0 * s, o.y + 9.8 * s, o.x + 12.0 * s, o.y + 13.8 * s, 1.4 * s, WHITE);
+            draw_line(o.x + 10.0 * s, o.y + 11.8 * s, o.x + 14.0 * s, o.y + 11.8 * s, 1.4 * s, WHITE);
+        }
+        Icon::BitmapAdd => {
+            // white bitmap landscape sheet + blue '+' circle badge
+            fill(1.5, 1.5, 10.0, 11.0, Color::new(0.84, 0.90, 0.96, 1.0));
+            tri((2.0, 11.5), (5.5, 6.0), (9.5, 11.5), Color::new(0.32, 0.68, 0.38, 1.0));
+            dot(8.5, 4.2, 1.3, Color::new(0.92, 0.78, 0.25, 1.0));
+            dot(12.0, 11.8, 3.4, Color::new(0.24, 0.68, 0.88, 1.0));
+            draw_line(o.x + 12.0 * s, o.y + 9.8 * s, o.x + 12.0 * s, o.y + 13.8 * s, 1.4 * s, WHITE);
+            draw_line(o.x + 10.0 * s, o.y + 11.8 * s, o.x + 14.0 * s, o.y + 11.8 * s, 1.4 * s, WHITE);
+        }
+        Icon::Trash => {
+            l((2.5, 4.0), (13.5, 4.0), 1.4);
+            l((6.0, 4.0), (6.5, 2.0), 1.2);
+            l((6.5, 2.0), (9.5, 2.0), 1.2);
+            l((9.5, 2.0), (10.0, 4.0), 1.2);
+            l((4.0, 5.5), (5.0, 14.5), 1.3);
+            l((12.0, 5.5), (11.0, 14.5), 1.3);
+            l((5.0, 14.5), (11.0, 14.5), 1.3);
+            l((6.8, 7.0), (7.0, 12.5), 1.0);
+            l((9.2, 7.0), (9.0, 12.5), 1.0);
+        }
+        Icon::SpreadMotion => {
+            // curved motion arc + key dots over 3 panel squares
+            l((2.5, 7.5), (8.0, 3.5), 1.2);
+            l((8.0, 3.5), (13.5, 6.5), 1.2);
+            for (kx, ky) in [(2.5, 7.5), (8.0, 3.5), (13.5, 6.5)] {
+                dot(kx, ky, 1.4, Color::new(0.85, 0.90, 0.95, 1.0));
+            }
+            for x in [1.5, 6.2, 10.9] {
+                fill(x, 10.2, 3.6, 3.6, Color::new(0.32, 0.68, 0.92, 1.0));
+            }
+        }
+        Icon::Snap => {
+            // a magnet
+            l((4.0, 2.0), (4.0, 9.0), 2.2);
+            l((12.0, 2.0), (12.0, 9.0), 2.2);
+            circ(8.0, 9.0, 4.0);
+            fill(2.8, 1.0, 2.4, 2.5, Color::new(0.9, 0.35, 0.35, 1.0));
+            fill(10.8, 1.0, 2.4, 2.5, Color::new(0.9, 0.35, 0.35, 1.0));
+        }
+        Icon::Overwrite => {
+            fill(1.0, 5.0, 7.0, 7.0, Color::new(0.9, 0.35, 0.35, 1.0));
+            rect(6.0, 3.0, 9.0, 11.0);
+        }
+        Icon::AnimaticMode => {
+            rect(1.0, 3.0, 14.0, 10.0);
+            l((5.0, 3.0), (5.0, 13.0), 1.0);
+            l((10.0, 3.0), (10.0, 13.0), 1.0);
+            tri((11.5, 6.0), (11.5, 10.0), (14.0, 8.0), Color::new(0.9, 0.35, 0.35, 1.0));
+        }
+        Icon::TimelineMenu => {
+            rect(2.0, 1.0, 10.0, 14.0);
+            for k in 0..3 {
+                l((4.5, 4.5 + k as f32 * 3.5), (9.5, 4.5 + k as f32 * 3.5), 1.2);
+            }
+            tri((11.0, 11.0), (15.0, 11.0), (13.0, 14.0), c);
+        }
+        Icon::LightTable | Icon::Logo => {
+            let col = if icon == Icon::LightTable { C_YELLOW } else { c };
+            dot(8.0, 5.8, 4.4, col);
+            fill(6.0, 9.8, 4.0, 2.0, col);
+            if icon == Icon::LightTable {
+                fill(6.2, 11.8, 3.6, 2.6, Color::new(0.65, 0.68, 0.72, 1.0));
+            } else {
+                fill(6.0, 11.0, 4.0, 3.5, col);
+            }
         }
         Icon::ZoomIn | Icon::ZoomOut => {
             circ(6.5, 6.5, 4.5);
@@ -1156,6 +1448,34 @@ pub fn draw_icon(icon: Icon, r: Rect, c: Color) {
         Icon::Last => {
             tri((2.0, 3.0), (2.0, 13.0), (11.0, 8.0), c);
             fill(12.0, 3.0, 2.0, 10.0, c);
+        }
+        Icon::NewSeq => {
+            rect(1.0, 4.0, 5.0, 8.0);
+            rect(10.0, 4.0, 5.0, 8.0);
+            fill(6.5, 2.0, 3.0, 12.0, Color::new(0.45, 0.75, 0.95, 1.0));
+        }
+        Icon::SmartAdd => {
+            rect(1.0, 3.0, 12.0, 10.0);
+            fill(9.0, 9.0, 6.0, 2.0, Color::new(0.45, 0.85, 0.45, 1.0));
+            fill(11.0, 7.0, 2.0, 6.0, Color::new(0.45, 0.85, 0.45, 1.0));
+        }
+        Icon::NewTrans => {
+            fill(2.0, 3.0, 12.0, 10.0, Color::new(0.25, 0.75, 0.85, 1.0));
+            l((2.0, 3.0), (14.0, 13.0), 1.3);
+            l((14.0, 3.0), (2.0, 13.0), 1.3);
+        }
+        Icon::DelTrans => {
+            rect(2.0, 3.0, 12.0, 10.0);
+            l((5.0, 6.0), (11.0, 10.0), 1.5);
+            l((11.0, 6.0), (5.0, 10.0), 1.5);
+        }
+        Icon::SelFirst => {
+            fill(2.0, 3.0, 2.5, 10.0, c);
+            tri((13.0, 3.0), (13.0, 13.0), (6.0, 8.0), c);
+        }
+        Icon::PlaySel => {
+            tri((3.0, 2.0), (3.0, 11.0), (11.0, 6.5), c);
+            fill(2.0, 12.5, 12.0, 2.0, Color::new(0.45, 0.85, 0.95, 1.0));
         }
         Icon::Loop => {
             draw_arc(o.x + 8.0 * s, o.y + 8.0 * s, 14, 5.5 * s, 30.0, 1.5 * s, 300.0, c);
@@ -1211,6 +1531,37 @@ pub fn draw_icon(icon: Icon, r: Rect, c: Color) {
             l((2.0, 8.0), (14.0, 8.0), 2.0);
         }
         Icon::Minus => l((2.0, 8.0), (14.0, 8.0), 2.0),
+        // alignment guide buttons: an L of rulers (cyan) with a small sign
+        Icon::GuideShow | Icon::GuideLock | Icon::GuideClear | Icon::GuideNewH | Icon::GuideNewV => {
+            let cyan = Color::new(0.25, 0.8, 0.95, 1.0);
+            let lc = |a: (f32, f32), b: (f32, f32)| draw_line(o.x + a.0 * s, o.y + a.1 * s, o.x + b.0 * s, o.y + b.1 * s, 1.4 * s.max(0.8), cyan);
+            lc((1.0, 3.0), (12.0, 3.0));
+            lc((4.0, 1.0), (4.0, 12.0));
+            match icon {
+                Icon::GuideShow => {
+                    circ(11.5, 11.5, 2.6);
+                    dot(11.5, 11.5, 1.0, c);
+                }
+                Icon::GuideLock => {
+                    fill(9.0, 10.5, 5.5, 4.0, c);
+                    circ(11.75, 9.5, 1.8);
+                }
+                Icon::GuideClear => {
+                    l((9.0, 9.0), (14.0, 14.0), 1.5);
+                    l((14.0, 9.0), (9.0, 14.0), 1.5);
+                }
+                Icon::GuideNewH => {
+                    lc((7.0, 8.0), (15.0, 8.0));
+                    l((11.5, 10.0), (11.5, 15.0), 1.2);
+                    l((9.0, 12.5), (14.0, 12.5), 1.2);
+                }
+                _ => {
+                    lc((8.0, 6.0), (8.0, 15.0));
+                    l((12.5, 9.0), (12.5, 14.0), 1.2);
+                    l((10.0, 11.5), (15.0, 11.5), 1.2);
+                }
+            }
+        }
         Icon::Safe => {
             rect(1.0, 2.0, 14.0, 12.0);
             for i in 0..5 {

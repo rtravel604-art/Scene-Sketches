@@ -61,6 +61,12 @@ impl StampShape {
     }
 }
 
+pub const TEXTURE_NAMES: [&str; 5] = ["Solid", "Paper Grain", "Charcoal", "Chalk", "Stipple"];
+
+pub fn texture_name(tex: u8) -> &'static str {
+    TEXTURE_NAMES.get(tex as usize).copied().unwrap_or("Solid")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tip {
     Round { hardness: f32 },
@@ -73,6 +79,90 @@ fn hash(x: i32, y: i32) -> f32 {
     h = (h ^ (h >> 13)).wrapping_mul(1274126177);
     h ^= h >> 16;
     (h & 0xffff) as f32 / 65535.0
+}
+
+fn value_noise(x: f32, y: f32) -> f32 {
+    let xi = x.floor() as i32;
+    let yi = y.floor() as i32;
+    let xf = x - xi as f32;
+    let yf = y - yi as f32;
+    let ux = xf * xf * (3.0 - 2.0 * xf);
+    let uy = yf * yf * (3.0 - 2.0 * yf);
+    let a = hash(xi, yi);
+    let b = hash(xi + 1, yi);
+    let c = hash(xi, yi + 1);
+    let d = hash(xi + 1, yi + 1);
+    let ab = a + (b - a) * ux;
+    let cd = c + (d - c) * ux;
+    ab + (cd - ab) * uy
+}
+
+/// Evaluates a procedural texture multiplier in 0..=1 at coordinates `(x, y)`.
+/// For Bitmap/Brush textures `(x, y)` are canvas pixel coordinates; for Pencil textures
+/// `(x, y)` are `(arc_length, perp_offset)` so texture flows and scales with the stroke.
+/// Textures imported from pictures (Pencil Properties > Texture > New Texture): the picture's
+/// transparency is the texture. Index `BUILTIN_TEXTURES + i` in strokes.
+pub struct CustomTex {
+    pub name: String,
+    pub w: u32,
+    pub h: u32,
+    pub alpha: Vec<u8>,
+}
+pub const BUILTIN_TEXTURES: u8 = 5;
+pub static CUSTOM_TEX: std::sync::RwLock<Vec<CustomTex>> = std::sync::RwLock::new(Vec::new());
+
+pub fn tex_sample(tex: u8, x: f32, y: f32, scale: f32, strength: f32) -> f32 {
+    if tex == 0 || strength <= 0.001 {
+        return 1.0;
+    }
+    let sc = scale.clamp(0.25, 4.0);
+    if tex >= BUILTIN_TEXTURES {
+        // a picture texture: it follows the pencil line on its horizontal axis
+        let raw = CUSTOM_TEX
+            .read()
+            .ok()
+            .and_then(|v| {
+                v.get((tex - BUILTIN_TEXTURES) as usize).map(|t| {
+                    let u = ((x / sc).floor() as i64).rem_euclid(t.w.max(1) as i64) as u32;
+                    let vv = ((y / sc + t.h as f32 / 2.0).floor() as i64).rem_euclid(t.h.max(1) as i64) as u32;
+                    t.alpha.get((vv * t.w + u) as usize).copied().unwrap_or(255) as f32 / 255.0
+                })
+            })
+            .unwrap_or(1.0);
+        let s = strength.clamp(0.0, 1.0);
+        return (1.0 - s) + s * raw;
+    }
+    let sx = x / (4.0 * sc);
+    let sy = y / (4.0 * sc);
+    let raw = match tex {
+        // 1: Paper Grain (multi-octave organic paper tooth)
+        1 => {
+            let n1 = value_noise(sx, sy);
+            let n2 = value_noise(sx * 2.3 + 11.7, sy * 2.3 - 5.1);
+            (n1 * 0.6 + n2 * 0.4).clamp(0.0, 1.0)
+        }
+        // 2: Charcoal (streaky longitudinal grain + high-contrast tooth)
+        2 => {
+            let streak = value_noise(sx * 0.45, sy * 2.2);
+            let grit = value_noise(sx * 2.8, sy * 2.8);
+            ((streak * 0.65 + grit * 0.35 - 0.18) * 1.45).clamp(0.0, 1.0)
+        }
+        // 3: Chalk (porous powdery dropouts)
+        3 => {
+            let n1 = value_noise(sx * 1.4, sy * 1.4);
+            let n2 = hash((sx * 2.0).floor() as i32, (sy * 2.0).floor() as i32);
+            let v = n1 * 0.55 + n2 * 0.45;
+            if v < 0.32 { v * 0.4 } else { ((v - 0.15) * 1.35).clamp(0.0, 1.0) }
+        }
+        // 4: Stipple (fine halftone / dot tooth)
+        _ => {
+            let cell = ((sx * 1.5).sin() * (sy * 1.5).cos()) * 0.5 + 0.5;
+            let jitter = hash((sx * 1.7).floor() as i32, (sy * 1.7).floor() as i32);
+            (cell * 0.7 + jitter * 0.3).clamp(0.0, 1.0)
+        }
+    };
+    let s = strength.clamp(0.0, 1.0);
+    (1.0 - s) + s * raw
 }
 
 fn point_in_poly(x: f32, y: f32, poly: &[(f32, f32)]) -> bool {
@@ -127,6 +217,29 @@ fn shape_inside(shape: StampShape, u: f32, v: f32, star: &[(f32, f32)]) -> bool 
 /// Stamp one brush dab into a coverage mask (keeps the maximum coverage per pixel).
 #[allow(clippy::too_many_arguments)]
 pub fn dab(mask: &mut [u8], w: u32, h: u32, cx: f32, cy: f32, radius: f32, alpha: f32, tip: Tip, angle: f32) -> IRect {
+    dab_tex(mask, w, h, cx, cy, radius, alpha, tip, angle, 0, 1.0, 0.0, None)
+}
+
+/// Stamp one brush or pencil dab with optional procedural texture.
+/// When `arc_dir` is `Some((arc_s, ux, uy))`, texture coordinates follow `(arc_s + parallel, perp)`
+/// along the stroke path (for textured vector Pencil lines); otherwise they sample canvas `(x, y)`
+/// (for textured Brush strokes).
+#[allow(clippy::too_many_arguments)]
+pub fn dab_tex(
+    mask: &mut [u8],
+    w: u32,
+    h: u32,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    alpha: f32,
+    tip: Tip,
+    angle: f32,
+    tex: u8,
+    tex_scale: f32,
+    tex_strength: f32,
+    arc_dir: Option<(f32, f32, f32)>,
+) -> IRect {
     let r = radius.max(0.5);
     let rect = IRect::new((cx - r - 1.0).floor() as i32, (cy - r - 1.0).floor() as i32, (cx + r + 2.0).ceil() as i32, (cy + r + 2.0).ceil() as i32)
         .clamp(w, h);
@@ -139,7 +252,7 @@ pub fn dab(mask: &mut [u8], w: u32, h: u32, cx: f32, cy: f32, radius: f32, alpha
         for x in rect.x0..rect.x1 {
             let dx = x as f32 + 0.5 - cx;
             let dy = y as f32 + 0.5 - cy;
-            let v = match tip {
+            let mut v = match tip {
                 Tip::Round { hardness } => {
                     let dist = (dx * dx + dy * dy).sqrt();
                     let edge = (r - dist + 0.5).clamp(0.0, 1.0);
@@ -155,7 +268,11 @@ pub fn dab(mask: &mut [u8], w: u32, h: u32, cx: f32, cy: f32, radius: f32, alpha
                 Tip::Pencil => {
                     let dist = (dx * dx + dy * dy).sqrt();
                     let edge = (r - dist + 0.5).clamp(0.0, 1.0);
-                    edge * (0.5 + 0.5 * hash(x, y))
+                    if tex == 0 {
+                        edge * (0.5 + 0.5 * hash(x, y))
+                    } else {
+                        edge
+                    }
                 }
                 Tip::Stamp(shape) => {
                     // 2x2 supersampling for smooth edges
@@ -172,6 +289,16 @@ pub fn dab(mask: &mut [u8], w: u32, h: u32, cx: f32, cy: f32, radius: f32, alpha
                     c as f32 / 4.0
                 }
             };
+            if v > 0.0 && tex != 0 {
+                let (tx, ty) = if let Some((s0, ux, uy)) = arc_dir {
+                    let along = dx * ux + dy * uy;
+                    let perp = -dx * uy + dy * ux;
+                    (s0 + along, perp)
+                } else {
+                    (x as f32 + 0.5, y as f32 + 0.5)
+                };
+                v *= tex_sample(tex, tx, ty, tex_scale, tex_strength);
+            }
             if v > 0.0 {
                 let i = (y as u32 * w + x as u32) as usize;
                 let nv = (v * alpha * 255.0).round().clamp(0.0, 255.0) as u8;
@@ -338,6 +465,212 @@ pub fn zone(reference: &[u8], w: u32, h: u32, sx: i32, sy: i32, tolerance: u8) -
         }
     }
     Some((region, r))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BitmapFillOpts {
+    pub alpha: u8,
+    pub tolerance: u8,
+    pub overlap: u8,
+    pub antialiasing: bool,
+}
+
+impl Default for BitmapFillOpts {
+    fn default() -> BitmapFillOpts {
+        BitmapFillOpts { alpha: 255, tolerance: 0, overlap: 0, antialiasing: true }
+    }
+}
+
+fn bitmap_zone_mask(reference: &[u8], sx: usize, sy: usize, w: usize, opts: BitmapFillOpts) -> (Vec<bool>, bool) {
+    let si = sy * w + sx;
+    let seed = [reference[si * 4], reference[si * 4 + 1], reference[si * 4 + 2], reference[si * 4 + 3]];
+    let transparent = if opts.alpha == 0 { seed[3] == 0 } else { seed[3] < opts.alpha };
+    let tol = opts.tolerance as i32;
+    let similar = reference
+        .chunks_exact(4)
+        .map(|p| {
+            if transparent {
+                if opts.alpha == 0 { p[3] == 0 } else { p[3] < opts.alpha }
+            } else {
+                p[3] >= opts.alpha && p[3] > 0 && (0..3).all(|k| (p[k] as i32 - seed[k] as i32).abs() <= tol)
+            }
+        })
+        .collect();
+    (similar, transparent)
+}
+
+/// Bitmap-layer flood fill supporting Alpha threshold, Colour Tolerance, Maximum Overlap, and Antialiasing.
+#[allow(clippy::too_many_arguments)]
+pub fn fill_bitmap(layer: &mut [u8], reference: &[u8], w: u32, h: u32, sx: i32, sy: i32, shade: &dyn Fn(usize, usize) -> [u8; 3], opacity: f32, opts: BitmapFillOpts, gap: u32, mode: FillMode) -> Option<IRect> {
+    if sx < 0 || sy < 0 || sx >= w as i32 || sy >= h as i32 {
+        return None;
+    }
+    let (wu, hu) = (w as usize, h as usize);
+    let si = sy as usize * wu + sx as usize;
+    match mode {
+        FillMode::PaintUnpainted if layer[si * 4 + 3] > 16 => return None,
+        FillMode::Unpaint if layer[si * 4 + 3] <= 16 => return None,
+        _ => {}
+    }
+    let (similar, transparent) = bitmap_zone_mask(reference, sx as usize, sy as usize, wu, opts);
+    let mut open = similar.clone();
+    if gap > 0 {
+        let mut barrier: Vec<bool> = similar.iter().map(|s| !s).collect();
+        dilate(&mut barrier, wu, hu, gap, None);
+        let o2: Vec<bool> = barrier.iter().map(|b| !b).collect();
+        if o2[si] {
+            open = o2;
+        }
+    }
+    let mut core = flood(&open, wu, hu, sx as usize, sy as usize);
+    if gap > 0 {
+        dilate(&mut core, wu, hu, gap, Some(&similar));
+    }
+
+    // Maximum Overlap: expand beyond the zone by up to `opts.overlap` pixels into non-open borders,
+    // and if an overlap step reaches another fillable (`open`) zone within range, fill that zone too.
+    let mut overlap_mask = vec![false; wu * hu];
+    if opts.overlap > 0 {
+        let mut dist = vec![u8::MAX; wu * hu];
+        let mut q = std::collections::VecDeque::new();
+        for y in 0..hu {
+            for x in 0..wu {
+                let i = y * wu + x;
+                if !core[i] {
+                    continue;
+                }
+                dist[i] = 0;
+                let edge = (x > 0 && !core[i - 1]) || (x + 1 < wu && !core[i + 1]) || (y > 0 && !core[i - wu]) || (y + 1 < hu && !core[i + wu]);
+                if edge {
+                    q.push_back((x, y));
+                }
+            }
+        }
+        while let Some((x, y)) = q.pop_front() {
+            let d = dist[y * wu + x];
+            if d >= opts.overlap {
+                continue;
+            }
+            let nd = d + 1;
+            for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+                if nx >= wu || ny >= hu {
+                    continue;
+                }
+                let ni = ny * wu + nx;
+                if core[ni] || dist[ni] <= nd {
+                    continue;
+                }
+                dist[ni] = nd;
+                if open[ni] {
+                    // Landed in another fillable zone within Maximum Overlap: flood that zone too.
+                    let extra = flood(&open, wu, hu, nx, ny);
+                    for j in 0..wu * hu {
+                        if extra[j] && !core[j] {
+                            core[j] = true;
+                            overlap_mask[j] = false;
+                            dist[j] = 0;
+                            let (ex, ey) = (j % wu, j / wu);
+                            let edge = (ex > 0 && !extra[j - 1]) || (ex + 1 < wu && !extra[j + 1]) || (ey > 0 && !extra[j - wu]) || (ey + 1 < hu && !extra[j + wu]);
+                            if edge {
+                                q.push_back((ex, ey));
+                            }
+                        }
+                    }
+                } else {
+                    overlap_mask[ni] = true;
+                    q.push_back((nx, ny));
+                }
+            }
+        }
+    }
+
+    // Antialiasing smoothing mask for empty edges not bordered by an outline.
+    let mut aa_cov = vec![0.0f32; wu * hu];
+    let count8 = |m: &[bool], x: usize, y: usize| -> usize {
+        let mut c = 0;
+        for dy in -1i32..=1 {
+            for dx in -1i32..=1 {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                if nx >= 0 && ny >= 0 && (nx as usize) < wu && (ny as usize) < hu && m[ny as usize * wu + nx as usize] {
+                    c += 1;
+                }
+            }
+        }
+        c
+    };
+    for y in 0..hu {
+        for x in 0..wu {
+            let i = y * wu + x;
+            if core[i] {
+                if opts.antialiasing && transparent && layer[i * 4 + 3] == 0 && x > 0 && x + 1 < wu && y > 0 && y + 1 < hu {
+                    let adj4_out = (!core[i - 1]) as u8 + (!core[i + 1]) as u8 + (!core[i - wu]) as u8 + (!core[i + wu]) as u8;
+                    let c = count8(&core, x, y);
+                    aa_cov[i] = if adj4_out >= 2 { ((c + 1) as f32 / 9.0).clamp(0.35, 0.85) } else { 1.0 };
+                } else {
+                    aa_cov[i] = 1.0;
+                }
+            } else if opts.antialiasing && transparent && !overlap_mask[i] && layer[i * 4 + 3] == 0 && reference[i * 4 + 3] == 0 {
+                let adj4 = (x > 0 && core[i - 1]) || (x + 1 < wu && core[i + 1]) || (y > 0 && core[i - wu]) || (y + 1 < hu && core[i + wu]);
+                if adj4 {
+                    let c = count8(&core, x, y);
+                    if c >= 5 {
+                        aa_cov[i] = ((c - 3) as f32 / 6.0).clamp(0.15, 0.75);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut rect = IRect::EMPTY;
+    for y in 0..hu {
+        for x in 0..wu {
+            let i = y * wu + x;
+            let in_core = core[i];
+            let in_ov = overlap_mask[i];
+            let cov = aa_cov[i];
+            if !in_core && !in_ov && cov <= 0.0 {
+                continue;
+            }
+            rect = rect.union(&IRect::new(x as i32, y as i32, x as i32 + 1, y as i32 + 1));
+            let d = &mut layer[i * 4..i * 4 + 4];
+            if mode == FillMode::Unpaint {
+                d[3] = 0;
+                continue;
+            }
+            let color = shade(x, y);
+            let a_eff = opacity * if cov > 0.0 { cov } else { 1.0 };
+            if in_ov && !in_core {
+                // Overlap pixel: paint behind existing artwork so outlines stay crisp on top.
+                let orig = [d[0], d[1], d[2], d[3]];
+                d.copy_from_slice(&[color[0], color[1], color[2], (opacity * 255.0).round() as u8]);
+                over(d, [orig[0], orig[1], orig[2]], orig[3] as f32 / 255.0);
+            } else if transparent {
+                if d[3] == 0 {
+                    if a_eff >= 0.999 {
+                        d.copy_from_slice(&[color[0], color[1], color[2], 255]);
+                    } else {
+                        d.copy_from_slice(&[color[0], color[1], color[2], (a_eff * 255.0).round() as u8]);
+                    }
+                } else {
+                    // Transparent zone with semi-transparent pixel: paint colour underneath, making it opaque.
+                    let orig = [d[0], d[1], d[2], d[3]];
+                    d.copy_from_slice(&[color[0], color[1], color[2], (opacity * 255.0).round() as u8]);
+                    over(d, [orig[0], orig[1], orig[2]], orig[3] as f32 / 255.0);
+                }
+            } else {
+                // Opaque zone: replace colour of pixels without changing their transparency.
+                let orig_a = d[3];
+                for k in 0..3 {
+                    d[k] = (d[k] as f32 * (1.0 - opacity) + color[k] as f32 * opacity).round().clamp(0.0, 255.0) as u8;
+                }
+                d[3] = orig_a;
+            }
+        }
+    }
+    if rect.is_empty() { None } else { Some(rect) }
 }
 
 /// Flood fill. `reference` decides the region (the layer itself or all visible layers);

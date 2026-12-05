@@ -45,10 +45,48 @@ pub fn remember_last_file(p: Option<&Path>) {
     match p {
         Some(p) => {
             let _ = std::fs::write(f, p.to_string_lossy().as_bytes());
+            remember_recent_project(p);
         }
         None => {
             let _ = std::fs::remove_file(f);
         }
+    }
+}
+
+pub fn recent_projects_path() -> PathBuf {
+    app_dir().join("recent-projects.json")
+}
+
+pub fn load_recent_projects() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_to_string(recent_projects_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect();
+    if let Some(last) = last_file() {
+        if !out.iter().any(|p| p == &last) {
+            out.insert(0, last);
+        }
+    }
+    out
+}
+
+pub fn remember_recent_project(p: &Path) {
+    if p.file_name().and_then(|n| n.to_str()) == Some("autosave.scenesketch") {
+        return;
+    }
+    let dir = app_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let mut list = load_recent_projects();
+    list.retain(|x| x != p);
+    list.insert(0, p.to_path_buf());
+    list.truncate(12);
+    let strings: Vec<String> = list.iter().map(|x| x.to_string_lossy().into_owned()).collect();
+    if let Ok(s) = serde_json::to_string_pretty(&strings) {
+        let _ = std::fs::write(recent_projects_path(), s);
     }
 }
 
@@ -71,6 +109,23 @@ pub fn save_project(p: &Project, path: &Path, cache: &BlobCache) -> Result<(), S
             for pn in c.panels.iter_mut() {
                 for l in pn.layers.iter_mut() {
                     l.blob = None;
+                    l.hires_blob = None;
+                    // a bitmap layer above 100 % also keeps its full-density picture
+                    if crate::hires::has_density(l) {
+                        crate::hires::sync(l, p.width, p.height);
+                        if let Some(hr) = l.hires.clone() {
+                            let key = l.hires_gen | (1u64 << 62);
+                            used.insert(key);
+                            let cached = cache.0.lock().unwrap().get(&key).cloned();
+                            let d = cached.unwrap_or_else(|| {
+                                let d = Arc::new(miniz_oxide::deflate::compress_to_vec(&hr, 3));
+                                cache.0.lock().unwrap().insert(key, d.clone());
+                                d
+                            });
+                            l.hires_blob = Some(blobs.len() as u32);
+                            blobs.push(d);
+                        }
+                    }
                     if !l.strokes.is_empty() {
                         // editable lines are stored as points; only the flattened part underneath is a picture
                         if let Some(b) = &l.base {
@@ -100,6 +155,14 @@ pub fn save_project(p: &Project, path: &Path, cache: &BlobCache) -> Result<(), S
                     blobs.push(data);
                 }
             }
+        }
+    }
+    // pictures on the video track
+    for c in meta.video_clips.iter_mut() {
+        c.blob = None;
+        if let Some(px) = &c.px {
+            c.blob = Some(blobs.len() as u32);
+            blobs.push(Arc::new(miniz_oxide::deflate::compress_to_vec(px, 3)));
         }
     }
     for src in meta.sources.iter_mut() {
@@ -193,7 +256,27 @@ pub fn load_bytes(all: &[u8]) -> Result<Project, String> {
                     if !l.strokes.is_empty() {
                         crate::vector::rerender(l, p.width, p.height);
                     }
+                    l.density = l.density.clamp(1.0, 4.0);
+                    if let Some(b) = l.hires_blob.take() {
+                        let data = blobs.get(b as usize).ok_or_else(bad)?;
+                        let hr = miniz_oxide::inflate::decompress_to_vec(data).map_err(|_| bad())?;
+                        let (hw, hh) = crate::hires::size_at(p.width, p.height, l.density);
+                        if hr.len() == (hw * hh * 4) as usize && l.pixels.is_some() {
+                            l.hires = Some(Arc::new(hr));
+                            l.hires_src = l.pixels.clone();
+                            l.hires_gen = model::new_version();
+                        }
+                    }
                 }
+            }
+        }
+    }
+    for c in p.video_clips.iter_mut() {
+        if let Some(b) = c.blob.take() {
+            let data = blobs.get(b as usize).ok_or_else(bad)?;
+            let px = miniz_oxide::inflate::decompress_to_vec(data).map_err(|_| bad())?;
+            if px.len() == (c.w * c.h * 4) as usize {
+                c.px = Some(Arc::new(px));
             }
         }
     }

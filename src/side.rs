@@ -1,4 +1,4 @@
-//! Right-hand side: Panel (timing + captions), Storyboard outline, Tool Properties, Find; dialogs.
+//! Right-hand side: Panel (timing + captions), Storyboard outline, Tool Properties; dialogs.
 
 use crate::app::*;
 use crate::commands::Cmd;
@@ -11,7 +11,7 @@ impl App {
     pub fn right_panel(&mut self, ui: &mut Ui, r: Rect) {
         draw_rectangle(r.x, r.y, r.w, r.h, C_PANEL);
         draw_line(r.x, r.y, r.x, r.y + r.h, 2.0, C_BORDER);
-        let tabs = [(RightTab::Panel, "Panel"), (RightTab::Storyboard, "Storyboard"), (RightTab::Tool, "Tool Properties"), (RightTab::Colour, "Colour"), (RightTab::Find, "Find")];
+        let tabs = [(RightTab::Panel, "Panel"), (RightTab::Storyboard, "Storyboard"), (RightTab::Tool, "Tool Properties"), (RightTab::Colour, "Colour")];
         draw_rectangle(r.x, r.y, r.w, 26.0, C_HEADER);
         let mut x = r.x + 4.0;
         for (t, name) in tabs {
@@ -34,7 +34,6 @@ impl App {
             RightTab::Storyboard => self.storyboard_tab(ui, body),
             RightTab::Tool => self.tool_tab(ui, body),
             RightTab::Colour => self.colour_tab(ui, body),
-            RightTab::Find => self.find_tab(ui, body),
         }
     }
 
@@ -45,7 +44,8 @@ impl App {
         let scene_count = self.proj.sequences[pr.seq].scenes[pr.scene].panels.len();
         let lw = 64.0;
         let mut y = r.y;
-        ui.text("Scene:", r.x, y + 15.0, 12.0, C_DIM);
+        let ts = format!("{}:", self.term_scene());
+        ui.text(&ts, r.x, y + 15.0, 12.0, C_DIM);
         let mut sname = self.proj.sequences[pr.seq].scenes[pr.scene].name.clone();
         let (changed, _) = ui.text_line("pp_scene", Rect::new(r.x + lw, y, r.w - lw, 22.0), &mut sname);
         if ui.focus_started && ui.focus == hid("pp_scene") {
@@ -97,14 +97,16 @@ impl App {
         let dur = self.panel().duration;
         ui.text(&format!("({} frames)", dur), dr.x + dr.w + 58.0, y + 15.5, 12.0, C_DIM);
         y += 30.0;
-        let mut x = r.x + lw;
-        for (label, secs) in [("1s", 1.0f32), ("2s", 2.0), ("3s", 3.0), ("5s", 5.0)] {
-            if ui.button(&format!("pp_quick_{label}"), Rect::new(x, y, 34.0, 20.0), label, false) {
-                self.set_duration(self.sel, (secs * fps as f32) as u32);
+        if !self.prefs.on(crate::prefs::Pref::CompactInfo) {
+            let mut x = r.x + lw;
+            for (label, secs) in [("1s", 1.0f32), ("2s", 2.0), ("3s", 3.0), ("5s", 5.0)] {
+                if ui.button(&format!("pp_quick_{label}"), Rect::new(x, y, 34.0, 20.0), label, false) {
+                    self.set_duration(self.sel, (secs * fps as f32) as u32);
+                }
+                x += 38.0;
             }
-            x += 38.0;
+            y += 28.0;
         }
-        y += 28.0;
         draw_line(r.x, y, r.x + r.w, y, 1.0, C_BORDER);
         y += 6.0;
         let mut cmd = None;
@@ -126,7 +128,24 @@ impl App {
         if let Some(c) = cmd {
             self.run(c);
         }
-        y += 34.0;
+        y += 30.0;
+        if !self.prefs.on(crate::prefs::Pref::CompactInfo) {
+            let si_arrow = if self.sel_info_open { "v Selection Information" } else { "> Selection Information" };
+            if ui.button("pp_sel_info", Rect::new(r.x, y, r.w, 18.0), si_arrow, false) {
+                self.sel_info_open = !self.sel_info_open;
+            }
+            y += 20.0;
+            if self.sel_info_open {
+                let start_f = self.proj.panel_start(self.sel);
+                let out_f = start_f + dur.saturating_sub(1);
+                draw_rectangle(r.x, y, r.w, 54.0, Color::new(0.18, 0.18, 0.20, 1.0));
+                draw_rectangle_lines(r.x, y, r.w, 54.0, 1.0, C_BORDER);
+                ui.text(&format!("In:       {}   (frame #{start_f})", timecode(start_f, fps)), r.x + 8.0, y + 15.0, 11.5, C_TEXT);
+                ui.text(&format!("Out:      {}   (frame #{out_f})", timecode(out_f, fps)), r.x + 8.0, y + 31.0, 11.5, C_TEXT);
+                ui.text(&format!("Duration: {}   ({dur} frames)", timecode(dur, fps)), r.x + 8.0, y + 47.0, 11.5, C_TEXT);
+                y += 58.0;
+            }
+        }
         ui.drawn.insert("captions");
         let avail = (r.y + r.h - y).max(160.0);
         let each = avail / 4.0;
@@ -180,6 +199,12 @@ impl App {
             self.checkpoint();
         }
         if ch {
+            // project names are limited to 30 characters unless the preference lifts it
+            let limited = !self.prefs.on(crate::prefs::Pref::NoNameLimit);
+            if limited && name.chars().count() > 30 {
+                name = name.chars().take(30).collect();
+                self.say("Project names are limited to 30 characters (Preferences > Project Settings)");
+            }
             self.proj.name = name;
             self.dirty = true;
         }
@@ -196,8 +221,9 @@ impl App {
         }
         y += 28.0;
         let tf = self.proj.total_frames();
-        let summary = format!("{} sequences, {} scenes, {} panels, {}", self.proj.sequences.len(), self.proj.scene_count(), self.proj.panel_count(), timecode(tf, self.proj.fps));
-        ui.text(&summary, r.x, y + 14.0, 12.0, C_TEXT);
+        let trans_cnt: usize = self.proj.panels().iter().filter(|p| p.transition.is_some()).count();
+        let summary = format!("{} seq, {} scenes, {} panels, {} trans, {}", self.proj.sequences.len(), self.proj.scene_count(), self.proj.panel_count(), trans_cnt, timecode(tf, self.proj.fps));
+        ui.text(&summary, r.x, y + 14.0, 11.5, C_TEXT);
         y += 26.0;
         let mut cmd = None;
         let bw = (r.w - 8.0) / 3.0;
@@ -264,7 +290,7 @@ impl App {
                 let is_cur = cur.map(|p| p.seq == si && p.scene == ci).unwrap_or(false);
                 let key = format!("sb_scene_{}", c.id);
                 let frames: u32 = c.panels.iter().map(|p| p.duration).sum();
-                let label = format!("Scene {}   {} panel{}   {}", c.name, c.panels.len(), if c.panels.len() == 1 { "" } else { "s" }, timecode(frames, fps));
+                let label = format!("{} {}   {} panel{}   {}", if self.prefs.get(crate::prefs::Pref::Terminology) >= 0.5 { "Shot" } else { "Scene" }, c.name, c.panels.len(), if c.panels.len() == 1 { "" } else { "s" }, timecode(frames, fps));
                 let first = c.panels[0].id;
                 let hov = ui.hover(hid(&key), rr);
                 draw_rectangle(rr.x, rr.y, rr.w, rr.h - 2.0, if is_cur { C_ACCENT } else if hov { C_HOVER } else { Color::new(0.24, 0.24, 0.24, 1.0) });
@@ -307,8 +333,8 @@ impl App {
     pub fn colour_tab(&mut self, ui: &mut Ui, r: Rect) {
         ui.drawn.insert("colour_tab");
         let mut y = r.y;
-        // swatch preview
-        let pr = Rect::new(r.x, y, r.w, 34.0);
+        // swatch preview + Opacity
+        let pr = Rect::new(r.x, y, (r.w - 132.0).max(70.0), 32.0);
         let (c1, c2) = (self.color, self.color2);
         let slices = 48;
         for i in 0..slices {
@@ -328,7 +354,12 @@ impl App {
             self.open_picker();
         }
         ui.tip(hid("sw_preview"), "Double-click to open the Colour Picker");
-        y += 42.0;
+        ui.text("Opacity", pr.x + pr.w + 8.0, y + 20.0, 12.0, C_DIM);
+        let mut op_pct = (self.props.opacity * 100.0).round();
+        if ui.number("col_op", Rect::new(r.x + r.w - 58.0, y + 6.0, 58.0, 20.0), &mut op_pct, 1.0, 100.0, 5.0, 0) {
+            self.props.opacity = (op_pct / 100.0).clamp(0.01, 1.0);
+        }
+        y += 40.0;
         let bw = (r.w - 8.0) / 3.0;
         for (i, (k, name)) in [("sw_solid", "Solid"), ("sw_linear", "Linear Gradient"), ("sw_radial", "Radial Gradient")].iter().enumerate() {
             if ui.button(k, Rect::new(r.x + i as f32 * (bw + 4.0), y, bw, 22.0), name, self.swatch == i as u8) {
@@ -365,18 +396,30 @@ impl App {
             }
             y += 26.0;
         }
-        // Hue, Saturation and Value
+        // Hue, Saturation and Value with visual gradient bars behind the sliders
         let (mut hh, mut ss, mut vv) = crate::paintui::rgb_to_hsv(col);
         let mut hsv_changed = false;
         for (k, name) in ["Hue", "Sat", "Value"].iter().enumerate() {
             ui.text(name, r.x, y + 14.0, 12.0, C_DIM);
+            let sr = Rect::new(r.x + 50.0, y, r.w - 112.0, 20.0);
+            let steps = 24;
+            for i in 0..steps {
+                let t = i as f32 / (steps - 1) as f32;
+                let gc = match k {
+                    0 => crate::paintui::hsv_to_rgb(t * 0.999, 1.0, 1.0),
+                    1 => crate::paintui::hsv_to_rgb(hh.min(0.9999), t, vv.max(0.25)),
+                    _ => crate::paintui::hsv_to_rgb(hh.min(0.9999), ss, t),
+                };
+                let gx = sr.x + sr.w * i as f32 / steps as f32;
+                draw_rectangle(gx, sr.y + 4.0, sr.w / steps as f32 + 1.0, 12.0, Color::from_rgba(gc[0], gc[1], gc[2], 210));
+            }
             let (val, max) = match k {
                 0 => (&mut hh, 360.0),
                 1 => (&mut ss, 100.0),
                 _ => (&mut vv, 100.0),
             };
             let mut v = *val * max;
-            if ui.slider(&format!("hsv_{k}"), Rect::new(r.x + 50.0, y, r.w - 112.0, 20.0), &mut v, 0.0, max) {
+            if ui.slider(&format!("hsv_{k}"), sr, &mut v, 0.0, max) {
                 *val = v / max;
                 hsv_changed = true;
             }
@@ -392,14 +435,22 @@ impl App {
         }
         let hex = format!("#{:02X}{:02X}{:02X}", col[0], col[1], col[2]);
         ui.text(&hex, r.x, y + 15.0, 13.0, C_TEXT);
-        if ui.button("sw_picker", Rect::new(r.x + 80.0, y, 110.0, 22.0), "Colour Picker...", false) {
+        if ui.button("sw_picker", Rect::new(r.x + 76.0, y, 104.0, 22.0), "Colour Picker...", false) {
             self.open_picker();
         }
-        if ui.button("pal_add", Rect::new(r.x + r.w - 120.0, y, 120.0, 22.0), "Add to palette", false) && !self.palette.contains(&col) {
-            self.palette.push(col);
+        if ui.button("pal_del", Rect::new(r.x + r.w - 28.0, y, 24.0, 22.0), "-", false) && self.palette.len() > 1 {
+            let idx = self.sel_swatch.min(self.palette.len() - 1);
+            self.palette.remove(idx);
+            self.sel_swatch = self.sel_swatch.min(self.palette.len() - 1);
         }
+        ui.tip(hid("pal_del"), "Remove selected swatch");
+        if ui.button("pal_add", Rect::new(r.x + r.w - 56.0, y, 24.0, 22.0), "+", false) && !self.palette.contains(&col) {
+            self.palette.push(col);
+            self.sel_swatch = self.palette.len() - 1;
+        }
+        ui.tip(hid("pal_add"), "Add current colour to Swatches");
         y += 32.0;
-        ui.text_bold("Palette", r.x, y + 14.0, 13.0, C_TEXT);
+        ui.text_bold("Swatches", r.x, y + 14.0, 13.0, C_TEXT);
         y += 22.0;
         let sw = 28.0;
         let per_row = ((r.w + 4.0) / (sw + 4.0)).floor().max(1.0) as usize;
@@ -413,6 +464,7 @@ impl App {
             ui.rects.insert(format!("pal_{i}"), rr);
             if ui.clicked(hid(&format!("pal_{i}")), rr) {
                 col = *c;
+                self.sel_swatch = i;
             }
         }
         if self.edit_c2 {
@@ -430,188 +482,6 @@ impl App {
             ui.text(&tip[a..b], r.x, y + 12.0, 12.0, C_DIM);
             y += 16.0;
         }
-    }
-
-    pub fn tool_tab(&mut self, ui: &mut Ui, r: Rect) {
-        let mut y = r.y;
-        if self.tool.paints() {
-            ui.text_bold(self.tool.name(), r.x, y + 14.0, 13.0, C_TEXT);
-            y += 22.0;
-            y = self.paint_options(ui, Rect::new(r.x, y, r.w, 20.0), "tt", true);
-            let tip = "Click a closed zone to paint it, or drag a lasso or marquee to paint every zone inside it (hold Alt for the other mode). Close Gap (0-10 px) lets the paint close small gaps; for big gaps use the Close Gap tool (right-click the Paint button).";
-            for (a, b) in ui.wrap_lines(tip, r.w, 12.0) {
-                ui.text(&tip[a..b], r.x, y + 12.0, 12.0, C_DIM);
-                y += 16.0;
-            }
-            y += 6.0;
-            draw_line(r.x, y, r.x + r.w, y, 1.0, C_BORDER);
-            y += 8.0;
-        }
-        if self.tool == Tool::Contour {
-            ui.text_bold("Contour Editor", r.x, y + 14.0, 13.0, C_TEXT);
-            y += 22.0;
-            // two rows so it fits the panel
-            let mut x = r.x;
-            ui.text("Select with", x, y + 14.5, 12.0, C_DIM);
-            x += 70.0;
-            if ui.button("tt_lasso", Rect::new(x, y, 60.0, 20.0), "Lasso", !self.contour.marquee) {
-                self.contour.marquee = false;
-            }
-            x += 64.0;
-            if ui.button("tt_marquee", Rect::new(x, y, 70.0, 20.0), "Marquee", self.contour.marquee) {
-                self.contour.marquee = true;
-            }
-            x += 80.0;
-            if ui.button("tt_smooth_sel", Rect::new(x, y, 120.0, 20.0), "Smooth Selection", false) {
-                self.contour_smooth();
-            }
-            y += 26.0;
-            let mut x = r.x;
-            ui.text("Tip Style", x, y + 14.5, 12.0, C_DIM);
-            x += 70.0;
-            if ui.button("tt_tip_round", Rect::new(x, y, 60.0, 20.0), "Round", !self.contour.tip_flat) {
-                self.contour.tip_flat = false;
-            }
-            x += 64.0;
-            if ui.button("tt_tip_flat", Rect::new(x, y, 70.0, 20.0), "Flat", self.contour.tip_flat) {
-                self.contour.tip_flat = true;
-            }
-            x += 80.0;
-            if ui.button("tt_delpts", Rect::new(x, y, 120.0, 20.0), "Delete Points", false) {
-                self.contour_delete();
-            }
-            y += 30.0;
-            draw_line(r.x, y, r.x + r.w, y, 1.0, C_BORDER);
-            y += 8.0;
-        }
-        ui.text_bold("Onion skin", r.x, y + 14.0, 13.0, C_TEXT);
-        y += 22.0;
-        let mut on = self.onion;
-        if ui.checkbox("ts_onion", Rect::new(r.x, y, 130.0, 20.0), "Show onion skin", &mut on) {
-            self.onion = on;
-        }
-        ui.text("Panels each side:", r.x + 140.0, y + 14.0, 12.0, C_DIM);
-        let mut n = self.onion_count as f32;
-        if ui.number("ts_onion_n", Rect::new(r.x + 250.0, y, 50.0, 20.0), &mut n, 1.0, 3.0, 1.0, 0) {
-            self.onion_count = n as u32;
-        }
-        y += 30.0;
-        draw_line(r.x, y, r.x + r.w, y, 1.0, C_BORDER);
-        y += 8.0;
-        ui.text_bold("Pen", r.x, y + 14.0, 13.0, C_TEXT);
-        y += 22.0;
-        let mut v = self.props.pressure_size;
-        if ui.checkbox("ts_psize", Rect::new(r.x, y, r.w, 20.0), "Pressure changes the line width", &mut v) {
-            self.props.pressure_size = v;
-        }
-        y += 22.0;
-        let mut v = self.props.pressure_opacity;
-        if ui.checkbox("ts_pop", Rect::new(r.x, y, r.w, 20.0), "Pressure changes the opacity", &mut v) {
-            self.props.pressure_opacity = v;
-        }
-        y += 26.0;
-        let pen = if ui.inp.pen {
-            format!("Pen detected - pressure {:.0}%", ui.inp.pressure * 100.0)
-        } else {
-            "Using the mouse (full pressure). A pen tablet is picked up when you touch the canvas with it.".to_string()
-        };
-        let lines = ui.wrap_lines(&pen, r.w, 12.0);
-        for (a, b) in lines {
-            ui.text(&pen[a..b], r.x, y + 12.0, 12.0, C_DIM);
-            y += 16.0;
-        }
-        y += 8.0;
-        draw_line(r.x, y, r.x + r.w, y, 1.0, C_BORDER);
-        y += 8.0;
-        ui.text_bold("Brush sizes", r.x, y + 14.0, 13.0, C_TEXT);
-        y += 22.0;
-        for t in [Tool::Brush, Tool::Pencil, Tool::Eraser, Tool::Stencil, Tool::Stamp] {
-            if y + 24.0 > r.y + r.h {
-                break;
-            }
-            ui.text(t.name(), r.x, y + 14.0, 12.0, C_DIM);
-            let mut s = self.props.size_of(t);
-            if ui.slider(&format!("ts_size_{}", t.name()), Rect::new(r.x + 100.0, y, r.w - 160.0, 20.0), &mut s, 1.0, 120.0) {
-                self.props.size.insert(t, s.round());
-            }
-            ui.text(&format!("{:.0} px", self.props.size_of(t)), r.x + r.w - 50.0, y + 14.0, 12.0, C_TEXT);
-            y += 24.0;
-        }
-    }
-
-    pub fn find_tab(&mut self, ui: &mut Ui, r: Rect) {
-        let mut y = r.y;
-        ui.text("Find:", r.x, y + 15.0, 12.0, C_DIM);
-        let mut q = self.search.clone();
-        let (c, _) = ui.text_line("find_query", Rect::new(r.x + 40.0, y, r.w - 40.0, 22.0), &mut q);
-        if c {
-            self.search = q;
-        }
-        y += 28.0;
-        let names = ["Dialogue", "Action", "Slugging", "Notes"];
-        let mut x = r.x;
-        for (i, n) in names.iter().enumerate() {
-            let mut v = self.search_fields[i];
-            if ui.checkbox(&format!("find_f{i}"), Rect::new(x, y, 84.0, 20.0), n, &mut v) {
-                self.search_fields[i] = v;
-            }
-            x += 88.0;
-        }
-        y += 28.0;
-        let results = self.search_results();
-        let q = self.search.trim().to_string();
-        let msg = if q.is_empty() { "Type to search the captions of every panel.".to_string() } else { format!("{} match{}", results.len(), if results.len() == 1 { "" } else { "es" }) };
-        ui.text(&msg, r.x, y + 14.0, 12.0, C_DIM);
-        y += 24.0;
-        let list = Rect::new(r.x, y, r.w, r.y + r.h - y);
-        ui.clip(Some(list));
-        let mut sel = None;
-        for (i, (pid, label, snippet)) in results.iter().enumerate() {
-            let rr = Rect::new(list.x, list.y + i as f32 * 46.0, list.w, 44.0);
-            if rr.y > list.y + list.h {
-                break;
-            }
-            let key = format!("find_res_{i}");
-            let hov = ui.hover(hid(&key), rr);
-            draw_rectangle(rr.x, rr.y, rr.w, rr.h, if *pid == self.sel { C_ACCENT } else if hov { C_HOVER } else { Color::new(0.24, 0.24, 0.24, 1.0) });
-            ui.text_bold(label, rr.x + 6.0, rr.y + 16.0, 12.0, C_TEXT);
-            ui.label(snippet, Rect::new(rr.x + 6.0, rr.y + 22.0, rr.w - 12.0, 18.0), 12.0, C_TEXT);
-            ui.rects.insert(key.clone(), rr);
-            if ui.clicked(hid(&key), rr) {
-                sel = Some(*pid);
-            }
-        }
-        ui.clip(None);
-        if let Some(id) = sel {
-            if self.playing {
-                self.pause();
-            }
-            self.select_panel(id);
-        }
-    }
-
-    /// (panel, "Scene 1 / Panel 2 - Dialogue", snippet)
-    pub fn search_results(&self) -> Vec<(Id, String, String)> {
-        let q = self.search.trim().to_lowercase();
-        let mut out = vec![];
-        if q.is_empty() {
-            return out;
-        }
-        for r in self.proj.refs() {
-            let p = self.proj.panel_at(r);
-            let scene = &self.proj.sequences[r.seq].scenes[r.scene];
-            for (i, (name, text)) in [("Dialogue", &p.dialogue), ("Action", &p.action), ("Slugging", &p.slugging), ("Notes", &p.notes)].iter().enumerate() {
-                if !self.search_fields[i] {
-                    continue;
-                }
-                let low = text.to_lowercase();
-                if low.contains(&q) {
-                    let snippet: String = text.chars().take(80).collect::<String>().replace('\n', " ");
-                    out.push((p.id, format!("Scene {}  /  Panel {} - {}", scene.name, r.panel + 1, name), snippet));
-                }
-            }
-        }
-        out
     }
 
     pub fn panel_matches(&self, id: Id) -> bool {
@@ -682,14 +552,28 @@ impl App {
                     ui.cursor = value.len();
                 }
                 let (_, done) = ui.text_line("modal_prompt", Rect::new(r.x + 20.0, r.y + 46.0, r.w - 40.0, 24.0), &mut value);
-                let ok = ui.button("modal_prompt_ok", Rect::new(r.x + r.w - 190.0, r.y + r.h - 36.0, 80.0, 24.0), "Save", true);
+                let renaming = matches!(title.as_str(), "Rename Tab" | "Rename Brush" | "Rename Texture");
+                let ok = ui.button("modal_prompt_ok", Rect::new(r.x + r.w - 190.0, r.y + r.h - 36.0, 80.0, 24.0), if renaming { "OK" } else { "Save" }, true);
                 let cancel = ui.button("modal_prompt_cancel", Rect::new(r.x + r.w - 100.0, r.y + r.h - 36.0, 80.0, 24.0), "Cancel", false);
                 if (ok || done) && !value.trim().is_empty() && !cancel {
                     ui.focus = 0;
                     next = Some(None);
                     let name = value.trim().to_string();
                     self.modal = None;
-                    self.save_workspace_as(&name);
+                    if title == "Rename Brush" && self.tool == Tool::Brush {
+                        self.rename_brush_preset(&name);
+                    } else if title == "Rename Brush" {
+                        self.rename_pencil_preset(&name);
+                    } else if title == "Rename Texture" {
+                        self.rename_pencil_texture(&name);
+                    } else if renaming {
+                        if let Some(v) = self.rename_view.take() {
+                            self.docking.layout.set_title(v, &name);
+                            self.save_layout();
+                        }
+                    } else {
+                        self.save_workspace_as(&name);
+                    }
                 } else if cancel || ui.inp.key(KeyCode::Escape) {
                     ui.focus = 0;
                     next = Some(None);

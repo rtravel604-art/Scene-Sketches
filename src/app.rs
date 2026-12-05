@@ -20,7 +20,6 @@ pub enum Tool {
     EditGradient,
     Brush,
     Stencil,
-    Stamp,
     Pencil,
     Text,
     Eraser,
@@ -42,7 +41,7 @@ pub enum Tool {
 
 impl Tool {
     /// Toolbar order follows the reference tool list (tools not in this version are left out).
-    pub const ALL: [Tool; 25] = [
+    pub const ALL: [Tool; 24] = [
         Tool::Select,
         Tool::Contour,
         Tool::Cutter,
@@ -50,7 +49,6 @@ impl Tool {
         Tool::EditGradient,
         Tool::Brush,
         Tool::Stencil,
-        Tool::Stamp,
         Tool::Pencil,
         Tool::Text,
         Tool::Eraser,
@@ -81,7 +79,6 @@ impl Tool {
             Tool::CloseGap => "Close Gap",
             Tool::Brush => "Brush",
             Tool::Stencil => "Stencil Brush",
-            Tool::Stamp => "Stamp",
             Tool::Pencil => "Pencil",
             Tool::Text => "Text",
             Tool::Eraser => "Eraser",
@@ -110,7 +107,6 @@ impl Tool {
             Tool::CloseGap => Icon::CloseGap,
             Tool::Brush => Icon::Brush,
             Tool::Stencil => Icon::Stencil,
-            Tool::Stamp => Icon::Stamp,
             Tool::Pencil => Icon::Pencil,
             Tool::Text => Icon::Text,
             Tool::Eraser => Icon::Eraser,
@@ -131,7 +127,7 @@ impl Tool {
         match self {
             Tool::Select => "V",
             Tool::Contour => "A",
-            Tool::Cutter => "C",
+            Tool::Cutter => "C or Alt+T",
             Tool::SelectColour => "W",
             Tool::EditGradient => "G",
             Tool::PaintUnpainted => "N",
@@ -139,7 +135,6 @@ impl Tool {
             Tool::CloseGap => "Q",
             Tool::Brush => "B",
             Tool::Stencil => "J",
-            Tool::Stamp => "K",
             Tool::Pencil => "P",
             Tool::Text => "T",
             Tool::Eraser => "E",
@@ -168,7 +163,6 @@ impl Tool {
             Tool::CloseGap => KeyCode::Q,
             Tool::Brush => KeyCode::B,
             Tool::Stencil => KeyCode::J,
-            Tool::Stamp => KeyCode::K,
             Tool::Pencil => KeyCode::P,
             Tool::Text => KeyCode::T,
             Tool::Eraser => KeyCode::E,
@@ -185,7 +179,7 @@ impl Tool {
         })
     }
     pub fn draws(&self) -> bool {
-        matches!(self, Tool::Brush | Tool::Stencil | Tool::Stamp | Tool::Pencil | Tool::Eraser)
+        matches!(self, Tool::Brush | Tool::Stencil | Tool::Pencil | Tool::Eraser)
     }
     /// The Paint family fills closed zones.
     pub fn paints(&self) -> bool {
@@ -195,12 +189,42 @@ impl Tool {
     pub fn works_on(&self, kind: LayerKind) -> bool {
         match self {
             Tool::Hand | Tool::Zoom | Tool::RotateView | Tool::Dropper | Tool::Camera => true,
-            Tool::Contour | Tool::CloseGap => kind == LayerKind::Vector,
+            // pencil lines are vector outlines: only vector layers take them
+            // editable gradients live on vector paint, so Edit Gradient/Texture needs a vector layer too
+            Tool::Contour | Tool::CloseGap | Tool::Pencil | Tool::EditGradient => kind == LayerKind::Vector,
             _ => kind.drawable(),
         }
     }
     pub fn selects(&self) -> bool {
         matches!(self, Tool::Select | Tool::Cutter | Tool::SelectColour | Tool::LayerTransform)
+    }
+}
+
+/// Tools that share one button in the Tools toolbar (Select with Cutter and Select by Colour).
+pub const SELECT_GROUP: [Tool; 3] = [Tool::Select, Tool::Cutter, Tool::SelectColour];
+/// The colour-filling tools share one button too.
+pub const PAINT_GROUP: [Tool; 4] = [Tool::Paint, Tool::PaintUnpainted, Tool::Unpaint, Tool::CloseGap];
+/// Brush and Stencil Brush share one button.
+pub const BRUSH_GROUP: [Tool; 2] = [Tool::Brush, Tool::Stencil];
+/// Rectangle, Ellipse, Line and Polyline share one button (Rectangle holds it).
+pub const SHAPE_GROUP: [Tool; 4] = [Tool::Rect, Tool::Ellipse, Tool::Line, Tool::Polyline];
+/// Hand, Zoom and Rotate View share one button (Hand holds it).
+pub const NAV_GROUP: [Tool; 3] = [Tool::Hand, Tool::Zoom, Tool::RotateView];
+
+/// The shared toolbar button a tool belongs to, if any.
+pub fn tool_group(t: Tool) -> Option<&'static [Tool]> {
+    if SELECT_GROUP.contains(&t) {
+        Some(&SELECT_GROUP)
+    } else if PAINT_GROUP.contains(&t) {
+        Some(&PAINT_GROUP)
+    } else if BRUSH_GROUP.contains(&t) {
+        Some(&BRUSH_GROUP)
+    } else if SHAPE_GROUP.contains(&t) {
+        Some(&SHAPE_GROUP)
+    } else if NAV_GROUP.contains(&t) {
+        Some(&NAV_GROUP)
+    } else {
+        None
     }
 }
 
@@ -224,11 +248,51 @@ pub struct Props {
     pub gap: f32,
     pub sample_all: bool,
     pub paint_mode: PaintMode,
+    /// Select tool: Selection Mode (false = Lasso, true = Marquee), Easy Drag, Scale Pencil Line Thickness
+    pub select_marquee: bool,
+    pub easy_drag: bool,
+    pub scale_pencil: bool,
+    /// Cutter tool: Marquee instead of Lasso, Use Mouse Gesture (single / multiple lines),
+    /// Tip Style (0 Bevel, 1 Flat, 2 Round), Antialiasing (bitmap layers)
+    pub cutter_marquee: bool,
+    pub cutter_gesture: bool,
+    pub cutter_multi: bool,
+    pub cutter_tip: u8,
+    pub cutter_aa: bool,
     pub shape_fill: bool,
     pub text_size: f32,
     /// Paint tool selection mode: false = Lasso, true = Marquee
     pub paint_marquee: bool,
+    /// Paint tool Bitmap Options (attachments/picture-73..77): Alpha threshold (0..255),
+    /// Colour Tolerance (0..255), Maximum Overlap (px), and Antialiasing.
+    pub paint_alpha: u8,
+    pub paint_tol: u8,
+    pub paint_overlap: u8,
+    pub paint_aa: bool,
+    /// Minimum size ratio (0..1) for pressure taper, plus brush/pencil texture & presets
+    pub min_size: f32,
+    pub texture: u8,
+    pub texture_scale: f32,
+    pub texture_strength: f32,
+    pub brush_preset: usize,
+    pub pencil_preset: usize,
 }
+
+pub const BRUSH_PRESETS: [(&str, f32, f32, f32, f32, u8, f32, f32); 5] = [
+    ("Hard Round", 8.0, 0.25, 0.90, 0.35, 0, 1.0, 0.65),
+    ("Soft Round", 18.0, 0.20, 0.35, 0.45, 0, 1.0, 0.65),
+    ("Charcoal Brush", 22.0, 0.30, 0.65, 0.30, 2, 1.2, 0.80),
+    ("Pastel Chalk", 26.0, 0.35, 0.70, 0.25, 3, 1.4, 0.75),
+    ("Paper Texture", 16.0, 0.25, 0.80, 0.35, 1, 1.0, 0.70),
+];
+
+pub const PENCIL_PRESETS: [(&str, f32, f32, f32, u8, f32, f32); 5] = [
+    ("Clean Pencil", 3.0, 0.30, 0.35, 0, 1.0, 0.65),
+    ("Sketch Pencil", 4.0, 0.25, 0.25, 1, 1.0, 0.65),
+    ("Textured Charcoal", 6.0, 0.30, 0.30, 2, 1.2, 0.80),
+    ("Textured Chalk", 7.0, 0.35, 0.25, 3, 1.3, 0.75),
+    ("Stipple Line", 5.0, 0.40, 0.35, 4, 1.1, 0.80),
+];
 
 impl Props {
     pub fn new() -> Props {
@@ -236,7 +300,6 @@ impl Props {
         for (t, s) in [
             (Tool::Brush, 8.0),
             (Tool::Stencil, 24.0),
-            (Tool::Stamp, 28.0),
             (Tool::Pencil, 3.0),
             (Tool::Eraser, 24.0),
             (Tool::Line, 4.0),
@@ -259,13 +322,54 @@ impl Props {
             gap: 0.0,
             sample_all: true,
             paint_mode: PaintMode::Paint,
+            select_marquee: false,
+            easy_drag: false,
+            scale_pencil: false,
+            cutter_marquee: false,
+            cutter_gesture: true,
+            cutter_multi: false,
+            cutter_tip: 0,
+            cutter_aa: false,
             shape_fill: false,
             text_size: 48.0,
             paint_marquee: false,
+            paint_alpha: 255,
+            paint_tol: 0,
+            paint_overlap: 0,
+            paint_aa: true,
+            min_size: 0.20,
+            texture: 0,
+            texture_scale: 1.0,
+            texture_strength: 0.65,
+            brush_preset: 0,
+            pencil_preset: 0,
         }
     }
     pub fn size_of(&self, t: Tool) -> f32 {
         *self.size.get(&t).unwrap_or(&8.0)
+    }
+    pub fn apply_brush_preset(&mut self, idx: usize) {
+        if let Some(&(_, sz, min_sz, hard, smooth, tex, ts, tst)) = BRUSH_PRESETS.get(idx) {
+            self.brush_preset = idx;
+            self.size.insert(Tool::Brush, sz);
+            self.min_size = min_sz;
+            self.hardness = hard;
+            self.smoothing = smooth;
+            self.texture = tex;
+            self.texture_scale = ts;
+            self.texture_strength = tst;
+        }
+    }
+    pub fn apply_pencil_preset(&mut self, idx: usize) {
+        if let Some(&(_, sz, min_sz, smooth, tex, ts, tst)) = PENCIL_PRESETS.get(idx) {
+            self.pencil_preset = idx;
+            self.size.insert(Tool::Pencil, sz);
+            self.min_size = min_sz;
+            self.smoothing = smooth;
+            self.texture = tex;
+            self.texture_scale = ts;
+            self.texture_strength = tst;
+        }
     }
 }
 
@@ -304,6 +408,17 @@ pub struct Floating {
     pub tex: Texture2D,
     pub panel: Id,
     pub layer: Id,
+    /// selected editable lines (vector layers), with their places in the layer; empty = pixels
+    pub strokes: Vec<(usize, VStroke)>,
+    /// Select All in Scene: the transform also applies to the same layer in the scene's other panels
+    pub scene_wide: bool,
+    /// Cutter with Ctrl: artwork cut from the other visible layers (same box, moves with `m`)
+    pub others: Vec<(Id, Vec<u8>, Texture2D)>,
+    /// the point it turns and flips around, in the selection's own pixels (None = its centre)
+    pub pivot: Option<(f32, f32)>,
+    /// other selected panels: the same change applies to the artwork in the same box on the
+    /// layer of the same name there
+    pub multi: Vec<Id>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -312,13 +427,18 @@ pub enum Handle {
     Corner(usize),
     Side(usize),
     Rotate,
+    /// the selection's pivot point
+    Pivot,
 }
 
+#[derive(Clone)]
 pub struct XformDrag {
     pub handle: Handle,
     pub m0: Affine,
     pub start: Vec2,
     pub skew: bool,
+    /// Alt: scale from the pivot point instead of the opposite side
+    pub from_pivot: bool,
 }
 
 pub struct Stroke {
@@ -334,6 +454,17 @@ pub struct Stroke {
     pub angle: f32,
     /// the points of the line as drawn, kept so it stays editable
     pub pts: Vec<VPoint>,
+    pub arc_s: f32,
+    pub straight: bool,
+    /// Pencil: drawing speed at each point (pixels per second), the time of the last sample,
+    /// the time each sample of this frame stands for, and the area drawn last
+    pub speeds: Vec<f32>,
+    pub dt: f32,
+    pub live: raster::IRect,
+    /// the id the finished line gets (its random brush marks follow it)
+    pub id: Id,
+    /// Brush: the stamps so far
+    pub brush_live: Option<Box<crate::brush::LiveBrush>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -348,7 +479,6 @@ pub enum RightTab {
     Colour,
     Storyboard,
     Tool,
-    Find,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -357,6 +487,16 @@ pub enum TlDrag {
     Resize { panel: Id, dur0: u32, x0: f32 },
     MovePanel { panel: Id, x0: f32, moved: bool },
     Clip { clip: Id, kind: ClipDrag, x0: f32, start0: f64, in0: f64, out0: f64, vol0: f32, y0: f32 },
+    /// a picture on the video track: moved or trimmed
+    VClip { clip: Id, kind: ClipDrag, x0: f32, start0: u32, len0: u32 },
+    /// a transition's length
+    Trans { panel: Id, f0: u32, x0: f32 },
+    /// a scene's length (its panels keep their proportions)
+    SceneEnd { scene: Id, x0: f32, total0: u32 },
+    /// the timeline's scrollbar
+    ScrollBar { x0: f32, s0: f32 },
+    /// Space + drag or middle-mouse drag panning
+    Pan { x0: f32, y0: f32, s0: f32, v0: f32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -385,33 +525,87 @@ pub enum RunMode {
 pub enum AudioReq {
     Start(f64),
     Stop,
+    /// a short bit of sound at this time (Audio Scrubbing)
+    Snippet(f64),
 }
 
 pub struct TexCache {
     pub map: HashMap<Id, (u64, Texture2D, u64)>,
     pub frame: u64,
+    /// how many drawings may stay in graphics memory (Preferences > Advanced)
+    pub limit: usize,
+    /// Preferences > Advanced > OpenGL / Optimized Playback
+    pub mipmaps: bool,
+    pub premultiply: bool,
+    pub async_loading: bool,
+    /// new drawings uploaded this frame (asynchronous loading spreads them over frames)
+    pub uploads: usize,
 }
 
 impl TexCache {
+    /// Pixels as the graphics card gets them (premultiplied alpha if chosen).
+    pub fn upload_bytes(&self, px: &[u8]) -> Vec<u8> {
+        if !self.premultiply {
+            return px.to_vec();
+        }
+        let mut out = px.to_vec();
+        for c in out.chunks_exact_mut(4) {
+            let a = c[3] as u32;
+            if a < 255 {
+                c[0] = (c[0] as u32 * a / 255) as u8;
+                c[1] = (c[1] as u32 * a / 255) as u8;
+                c[2] = (c[2] as u32 * a / 255) as u8;
+            }
+        }
+        out
+    }
+
+    /// Rebuild the smaller copies used when zoomed out (Enable Mipmapping).
+    pub fn refresh_mipmaps(&self, t: &Texture2D) {
+        let id = t.raw_miniquad_id();
+        let ctx = unsafe { get_internal_gl() }.quad_context;
+        if self.mipmaps {
+            ctx.texture_generate_mipmaps(id);
+            ctx.texture_set_min_filter(id, miniquad::FilterMode::Linear, miniquad::MipmapFilterMode::Linear);
+        } else {
+            ctx.texture_set_min_filter(id, miniquad::FilterMode::Linear, miniquad::MipmapFilterMode::None);
+        }
+    }
+
     pub fn get(&mut self, l: &Layer, w: u32, h: u32) -> Option<Texture2D> {
         let px = l.pixels.as_ref()?;
         let frame = self.frame;
         if let Some((v, t, used)) = self.map.get_mut(&l.id) {
             *used = frame;
             if *v != l.version {
-                t.update_from_bytes(w, h, px);
-                *v = l.version;
+                let t = t.clone();
+                let ver = l.version;
+                let bytes = self.upload_bytes(px);
+                t.update_from_bytes(w, h, &bytes);
+                self.refresh_mipmaps(&t);
+                if let Some(e) = self.map.get_mut(&l.id) {
+                    e.0 = ver;
+                }
+                return Some(t);
             }
             return Some(t.clone());
         }
-        let t = Texture2D::from_rgba8(w as u16, h as u16, px);
+        // asynchronous loading: only a few new drawings per frame, the rest follow
+        if self.async_loading && self.uploads >= 3 {
+            return None;
+        }
+        self.uploads += 1;
+        let bytes = self.upload_bytes(px);
+        let t = Texture2D::from_rgba8(w as u16, h as u16, &bytes);
         t.set_filter(FilterMode::Linear);
+        self.refresh_mipmaps(&t);
         self.map.insert(l.id, (l.version, t.clone(), frame));
-        if self.map.len() > 90 {
-            // drop the least recently used textures
+        if self.map.len() > self.limit.max(20) {
+            // drop the least recently used drawings
             let mut v: Vec<(Id, u64)> = self.map.iter().map(|(k, (_, _, u))| (*k, *u)).collect();
             v.sort_by_key(|x| x.1);
-            for (k, u) in v.into_iter().take(20) {
+            let extra = self.map.len() - self.limit.max(20);
+            for (k, u) in v.into_iter().take(extra + 4) {
                 if u + 2 < frame {
                     self.map.remove(&k);
                 }
@@ -448,8 +642,42 @@ pub struct App {
     pub text_edit: Option<(Vec2, String)>,
     pub clipboard: Option<(Vec<u8>, u32, u32, Affine)>,
     pub pan_drag: Option<(Vec2, Vec2, f32, f32)>,
+    /// the last selection of lines (panel, layer, line ids): it comes back on that panel
+    pub kept_sel: Option<(Id, Id, Vec<Id>)>,
+    /// a Select tool press waiting to become a click, lasso or marquee
+    pub sel_press: Option<crate::selecttool::SelPress>,
+    /// a Cutter press, and the mask of the last cut (Shift+Alt takes areas out of it)
+    pub cut_press: Option<crate::cutter::CutPress>,
+    pub cut_mask: Option<(Vec<u8>, crate::raster::IRect)>,
+    /// the outlines (lasso or box, canvas points) of the cut in place: they stay on screen around it
+    pub cut_outlines: Vec<Vec<Vec2>>,
+    /// a Cutter cut on a vector layer: the layer's lines before it was split, and the cut pieces' ids
+    pub cut_restore: Option<(Id, Id, std::sync::Arc<Vec<VStroke>>, Vec<Id>)>,
+    /// Alignment guides: shown, locked, and whether tools snap to them (all tools at once)
+    pub guides_shown: bool,
+    pub guides_locked: bool,
+    pub snap_guides: bool,
+    /// a guide being dragged (index in the panel's guides)
+    pub guide_drag: Option<usize>,
+    /// other panels selected together with the current one (Shift / Ctrl+Shift click), and the
+    /// panel the range starts from
+    pub panel_sel: Vec<Id>,
+    pub panel_anchor: Option<Id>,
+    /// Layer > Copy Layers: (where it came from, the layer)
+    pub layer_clip: Vec<(String, Layer)>,
+    /// Layer > Paste Layer Special dialog
+    pub paste_special: Option<crate::editops::PasteSpecial>,
     pub onion: bool,
-    pub onion_count: u32,
+    /// Light Table: every layer but the selected one shows washed out on the stage
+    pub light_table: bool,
+    /// Onion Skin: how many panels before / after (0-3), and its other settings (onion.rs)
+    pub onion_prev: u32,
+    pub onion_next: u32,
+    pub onion_selected_only: bool,
+    /// flip slider / Flip Forward: show the onion panel at this offset (0 = the current panel)
+    pub onion_flip: i32,
+    pub onion_flip_hold: Option<f64>,
+    pub onion_expand: Option<crate::onion::Expand>,
     pub safe_area: bool,
     pub playing: bool,
     pub looping: bool,
@@ -466,6 +694,20 @@ pub struct App {
     pub tl_vscroll: f32,
     pub tl_drag: Option<TlDrag>,
     pub sel_clip: Option<Id>,
+    /// Selected audio track index in Timeline
+    pub sel_track: usize,
+    /// selected picture on the video track, and the panel whose transition is selected
+    pub sel_vclip: Option<Id>,
+    pub sel_trans: Option<Id>,
+    /// Timeline options (bottom bar) and its scene lengths while a scene is being retimed
+    pub tl: crate::timeline::TlOpts,
+    pub tl_scene_durs: Vec<(Id, u32)>,
+    /// pictures of the video track on the graphics card
+    pub vclip_tex: HashMap<Id, Texture2D>,
+    /// the panel before a transition, as shown while playing (panel id, its look, picture)
+    pub trans_tex: Option<(Id, u64, Texture2D)>,
+    /// Thumbnails view: scenes shown folded to their first panel
+    pub collapsed_scenes: Vec<Id>,
     pub th_scroll: f32,
     pub th_drag: Option<(Id, Vec2)>,
     pub drop_index: Option<usize>,
@@ -474,11 +716,15 @@ pub struct App {
     pub ctx_menu: Option<(Vec2, Vec<(String, crate::commands::Cmd)>)>,
     pub modal: Option<Modal>,
     pub status: (String, f64),
+    /// every message shown in the status bar (Windows > Message Log)
+    pub log: Vec<(f64, String)>,
+    /// the open submenu of the open menu (menus with "Name > item" entries)
+    pub menu_sub: Option<String>,
     pub search: String,
     pub search_fields: [bool; 4],
     pub tex: TexCache,
     pub thumbs: HashMap<Id, (u64, Texture2D)>,
-    pub onion_tex: HashMap<Id, (u64, Texture2D, bool)>,
+    pub onion_tex: HashMap<(Id, u8), (u64, Texture2D)>,
     pub peaks: HashMap<Id, Vec<f32>>,
     pub autosaver: Option<Arc<Progress>>,
     pub blobs: BlobCache,
@@ -492,6 +738,7 @@ pub struct App {
     pub zoom_drag: Option<(Vec2, f32, Vec2)>,
     pub rot_drag: Option<(f32, f32)>,
     pub contour: crate::contour::Contour,
+    pub lt: crate::ltui::LtSettings,
     /// second colour of a gradient swatch
     pub color2: [u8; 3],
     /// 0 solid, 1 linear gradient, 2 radial gradient
@@ -506,20 +753,107 @@ pub struct App {
     pub picker: Option<(f32, f32, f32, [u8; 3])>,
     pub picker_tex: Option<(f32, Texture2D)>,
     /// Camera toolbar shown (Windows > Toolbars > Camera)
-    pub camera_toolbar: bool,
+    /// a menu to open after the floating windows are drawn
+    pub ctx_menu_pending: Option<crate::commands::Cmd>,
+    /// where the next pop-up menu opens (the pointer when it was asked for)
+    pub menu_at: Option<Vec2>,
+    /// the tab being renamed (Add View menu > Rename Tab...)
+    pub rename_view: Option<crate::docking::View>,
+    /// Stage view bar options (stagebar.rs)
+    pub stage_opts: crate::stagebar::StageOpts,
+    /// the Toolbar Manager window (toolbars.rs)
+    pub tb_manager: Option<crate::toolbars::TbManager>,
     /// copied camera keyframes and the length of the panel they came from
     pub cam_clip: Option<(Vec<CameraKey>, u32)>,
+    /// camera keyframe picked in Tool Properties (panel-local frame)
+    pub cam_sel: Option<u32>,
+    pub fe_open: bool,
+    pub fe_param: usize,
+    pub fe_drag: Option<(usize, u32)>,
     pub cam_drag: Option<(crate::camera::CamDrag, CameraKey, Vec2)>,
     /// where every view is docked or floating
     pub docking: crate::docking::Docking,
     /// PDF layout choices (PDF View workspace)
     pub pdf_opts: crate::export::PdfOptions,
+    /// Export to Movie options and dialog state
+    pub movie_opts: crate::export::MovieExportOpts,
+    pub movie_dlg: crate::movieui::MovieDlgState,
+    /// Extended Export UI (Export to PDF, Bitmap, Audio, Layout, PDF Profiles, Analysis)
+    pub exp_ui: crate::exportui::ExportUiState,
+    /// Image and sound import dialogs & drop-target geometry
+    pub import_ui: crate::import::ImportState,
+    /// Welcome Screen (Create project, presets, recent projects, tutorials & help)
+    pub welcome: crate::welcome::WelcomeState,
+    /// Panel View collapsible Selection Information toggle
+    pub sel_info_open: bool,
     /// page shown in the board and PDF views
     pub board_page: usize,
     /// name of the loaded workspace, and the one to return to after Pitch Mode
     pub workspace_name: String,
     pub workspace_prev: String,
     pub custom_workspaces: Vec<(String, crate::docking::Layout)>,
+    /// preferences (Edit > Preferences)
+    pub prefs: crate::prefs::Prefs,
+    pub prefs_open: bool,
+    pub prefs_tab: usize,
+    pub prefs_confirm: bool,
+    /// Preference Set drop-down open
+    pub prefs_dd: bool,
+    /// preferences when the dialog opened (Cancel restores them)
+    pub prefs_backup: Option<crate::prefs::Prefs>,
+    /// background redraws, CPU renderer picture, graphics card name (Preferences > Display)
+    pub bg: crate::display::BgRender,
+    /// sharp pictures for zooming in (vector layers, bitmap layers above 100 %)
+    pub detail: crate::hires::Detail,
+    /// pixel density last picked for a new bitmap layer, and the New Layer window
+    pub new_density: f32,
+    pub new_layer_dlg: Option<bool>,
+    /// Spread Layer Motion window: (all panels after this one in the scene, how many otherwise)
+    pub spread_dlg: Option<(bool, f32)>,
+    /// the Layer toolbar sits in the toolbar row (preference read when the app starts)
+    pub layer_bar_horizontal: bool,
+    /// the selection tool the shared Select button shows
+    pub select_group_tool: Tool,
+    /// the paint tool the shared Paint button shows
+    pub paint_group_tool: Tool,
+    /// the brush the shared Brush button shows
+    pub brush_group_tool: Tool,
+    /// the shape tool the shared Shapes button shows
+    pub shape_group_tool: Tool,
+    /// the navigation tool the shared Hand button shows
+    pub nav_group_tool: Tool,
+    /// full-screen window state (View > Toggle Full Screen)
+    pub fullscreen: bool,
+    /// Space + middle-mouse drag zoom state (anchor screen pos, start zoom)
+    pub space_zoom: Option<(Vec2, f32)>,
+    /// Function Editor zoom and pan
+    pub fe_zoom: f32,
+    pub fe_pan: Vec2,
+    pub fe_pan_drag: Option<(Vec2, Vec2)>,
+    /// Play Selection range [start_frame, end_frame_exclusive)
+    pub play_range: Option<(u32, u32)>,
+    /// Keyboard Shortcuts dialog state (search, selected row, listening for new key)
+    pub shortcuts_dlg: Option<(String, Option<usize>, bool)>,
+    /// Custom keyboard shortcut overrides (command label -> shortcut text)
+    pub custom_keys: HashMap<String, String>,
+    /// Project Properties dialog (name, width, height, fps)
+    pub proj_dlg: Option<(String, String, String, u32)>,
+    /// Find in Captions dialog open
+    pub find_dlg: bool,
+    /// Brush/Pencil Properties dialog open
+    pub brush_props_open: bool,
+    /// the Pencil tool's settings and presets
+    pub pencil: crate::pencil::PencilSettings,
+    /// the Brush tool's settings and presets
+    pub brush: crate::brush::BrushSettings,
+    /// Hold O + drag to resize current drawing tool (tap O switches to Ellipse)
+    pub o_down: bool,
+    pub o_used: bool,
+    pub o_drag: Option<(Vec2, f32, Tool)>,
+    /// Alt + press on a drawing tool waits briefly to distinguish click (dropper) vs drag (snap stroke)
+    pub alt_dropper: Option<(Vec2, Vec2)>,
+    /// Selected swatch index in Colour view for + / - swatch controls
+    pub sel_swatch: usize,
 }
 
 impl App {
@@ -583,8 +917,28 @@ impl App {
             text_edit: None,
             clipboard: None,
             pan_drag: None,
+            kept_sel: None,
+            sel_press: None,
+            cut_press: None,
+            cut_mask: None,
+            cut_outlines: vec![],
+            cut_restore: None,
+            guides_shown: true,
+            guides_locked: false,
+            snap_guides: true,
+            guide_drag: None,
+            panel_sel: vec![],
+            panel_anchor: None,
+            layer_clip: vec![],
+            paste_special: None,
             onion: false,
-            onion_count: 1,
+            light_table: false,
+            onion_prev: 1,
+            onion_next: 1,
+            onion_selected_only: false,
+            onion_flip: 0,
+            onion_flip_hold: None,
+            onion_expand: None,
             safe_area: true,
             playing: false,
             looping: false,
@@ -601,6 +955,14 @@ impl App {
             tl_vscroll: 0.0,
             tl_drag: None,
             sel_clip: None,
+            sel_track: 0,
+            sel_vclip: None,
+            sel_trans: None,
+            tl: Default::default(),
+            tl_scene_durs: vec![],
+            vclip_tex: HashMap::new(),
+            trans_tex: None,
+            collapsed_scenes: vec![],
             th_scroll: 0.0,
             th_drag: None,
             drop_index: None,
@@ -609,9 +971,11 @@ impl App {
             ctx_menu: None,
             modal: None,
             status: (String::new(), 0.0),
+            log: vec![],
+            menu_sub: None,
             search: String::new(),
             search_fields: [true; 4],
-            tex: TexCache { map: HashMap::new(), frame: 0 },
+            tex: TexCache { map: HashMap::new(), frame: 0, limit: 90, mipmaps: true, premultiply: true, async_loading: true, uploads: 0 },
             thumbs: HashMap::new(),
             onion_tex: HashMap::new(),
             peaks: HashMap::new(),
@@ -627,6 +991,7 @@ impl App {
             zoom_drag: None,
             rot_drag: None,
             contour: Default::default(),
+            lt: Default::default(),
             color2: [120, 190, 240],
             swatch: 0,
             edit_c2: false,
@@ -634,10 +999,59 @@ impl App {
             grad_edit: None,
             picker: None,
             picker_tex: None,
-            camera_toolbar: true,
+            ctx_menu_pending: None,
+            menu_at: None,
+            rename_view: None,
+            stage_opts: Default::default(),
+            tb_manager: None,
             cam_clip: None,
+            cam_sel: None,
+            fe_open: false,
+            fe_param: 0,
+            fe_drag: None,
             cam_drag: None,
             pdf_opts: Default::default(),
+            movie_opts: Default::default(),
+            movie_dlg: Default::default(),
+            prefs: if mode == RunMode::Normal { crate::prefs::Prefs::load() } else { Default::default() },
+            prefs_open: false,
+            prefs_tab: 0,
+            prefs_confirm: false,
+            prefs_dd: false,
+            prefs_backup: None,
+            bg: Default::default(),
+            detail: Default::default(),
+            new_density: 1.0,
+            new_layer_dlg: None,
+            spread_dlg: None,
+            layer_bar_horizontal: mode == RunMode::Normal && crate::prefs::Prefs::load().on(crate::prefs::Pref::LayerBarHorizontal),
+            select_group_tool: Tool::Select,
+            paint_group_tool: Tool::Paint,
+            brush_group_tool: Tool::Brush,
+            shape_group_tool: Tool::Rect,
+            nav_group_tool: Tool::Hand,
+            fullscreen: false,
+            space_zoom: None,
+            fe_zoom: 1.0,
+            fe_pan: Vec2::ZERO,
+            fe_pan_drag: None,
+            play_range: None,
+            shortcuts_dlg: None,
+            custom_keys: HashMap::new(),
+            proj_dlg: None,
+            find_dlg: false,
+            brush_props_open: false,
+            pencil: crate::pencil::PencilSettings::new(mode == RunMode::Normal),
+            brush: crate::brush::BrushSettings::new(mode == RunMode::Normal),
+            exp_ui: crate::exportui::ExportUiState::new(mode == RunMode::Normal),
+            import_ui: Default::default(),
+            welcome: crate::welcome::WelcomeState::new(mode, mode == RunMode::Normal),
+            sel_info_open: false,
+            o_down: false,
+            o_used: false,
+            o_drag: None,
+            alt_dropper: None,
+            sel_swatch: 0,
             board_page: 0,
             workspace_name: "Drawing".into(),
             workspace_prev: "Drawing".into(),
@@ -656,7 +1070,14 @@ impl App {
 
     // ------------------------------------------------------------ helpers
     pub fn say(&mut self, s: impl Into<String>) {
-        self.status = (s.into(), get_time());
+        let s = s.into();
+        if !s.is_empty() && self.log.last().map(|l| l.1 != s).unwrap_or(true) {
+            self.log.push((get_time(), s.clone()));
+            if self.log.len() > 500 {
+                self.log.remove(0);
+            }
+        }
+        self.status = (s, get_time());
     }
     pub fn panel(&self) -> &Panel {
         self.proj.panel(self.sel).unwrap_or_else(|| self.proj.panels()[0])
@@ -691,9 +1112,14 @@ impl App {
         if self.proj.panel(id).is_none() {
             return;
         }
+        // a plain pick ends a multi-panel selection
+        self.panel_sel.clear();
+        self.panel_anchor = None;
         if id != self.sel {
             self.commit_pending();
             self.follow_layer_to(id);
+            // a selection made on that panel comes back (until a new selection is made)
+            self.restore_kept_selection();
         }
         if !self.playing {
             self.frame = self.proj.panel_start(id);
@@ -711,7 +1137,7 @@ impl App {
     }
     pub fn checkpoint(&mut self) {
         self.undo.push(Snap { proj: self.proj.clone(), sel: self.sel, layer: self.layer });
-        if self.undo.len() > 60 {
+        if self.undo.len() > self.prefs.get(crate::prefs::Pref::UndoLevels).max(5.0) as usize {
             self.undo.remove(0);
         }
         self.redo.clear();
@@ -764,13 +1190,42 @@ impl App {
         Some(Arc::make_mut(px))
     }
 
+    /// Is the layer at this index the selected layer, or inside the selected group? (Light Table)
+    pub fn is_selected_layer_or_child(&self, li: usize) -> bool {
+        let p = self.panel();
+        let Some(l) = p.layers.get(li) else { return false };
+        let mut cur = Some(l.id);
+        let mut guard = 0;
+        while let Some(id) = cur {
+            if id == self.layer {
+                return true;
+            }
+            cur = p.layer(id).and_then(|x| x.parent);
+            guard += 1;
+            if guard > 64 {
+                break;
+            }
+        }
+        false
+    }
+
     pub fn active_kind(&self) -> LayerKind {
         self.panel().layer(self.layer).map(|l| l.kind).unwrap_or(LayerKind::Group)
     }
     pub fn tool_available(&self, t: Tool) -> bool {
+        // a locked layer can only be looked at
+        if self.active_locked() && !matches!(t, Tool::Hand | Tool::Zoom | Tool::RotateView | Tool::Camera | Tool::Dropper) {
+            return false;
+        }
         t.works_on(self.active_kind())
     }
+    pub fn active_locked(&self) -> bool {
+        self.panel().layer(self.layer).map(|l| l.locked).unwrap_or(false)
+    }
     pub fn unavailable_message(&self, t: Tool) -> String {
+        if self.active_locked() {
+            return "This layer is locked - unlock it in the Layers panel (padlock under the eye) to change it".to_string();
+        }
         match self.active_kind() {
             LayerKind::Bitmap => format!("{} works on vector layers only - pick a vector layer or add one (Layer > New Vector Layer)", t.name()),
             LayerKind::Group => format!("{} needs a drawing layer - groups only hold layers", t.name()),
@@ -792,6 +1247,7 @@ impl App {
             self.pause();
             return;
         }
+        self.play_range = None;
         if self.frame + 1 >= self.total_frames() {
             self.frame = 0;
         }
@@ -800,8 +1256,21 @@ impl App {
         self.play_f0 = self.frame;
         self.audio_req = Some(AudioReq::Start(self.proj.seconds(self.frame)));
     }
+    pub fn play_selection(&mut self) {
+        self.commit_pending();
+        let start = self.proj.panel_start(self.sel);
+        let len = self.panel().duration.max(1);
+        let end = start + len;
+        self.frame = start;
+        self.play_range = Some((start, end));
+        self.playing = true;
+        self.play_t0 = get_time();
+        self.play_f0 = start;
+        self.audio_req = Some(AudioReq::Start(self.proj.seconds(start)));
+    }
     pub fn pause(&mut self) {
         self.playing = false;
+        self.play_range = None;
         self.audio_req = Some(AudioReq::Stop);
     }
     pub fn stop(&mut self) {
@@ -814,16 +1283,17 @@ impl App {
         }
         let fps = self.proj.fps as f64;
         let f = self.play_f0 as f64 + (get_time() - self.play_t0) * fps;
-        let total = self.total_frames();
-        if f >= total as f64 {
+        let (r0, r1) = self.play_range.unwrap_or((0, self.total_frames()));
+        if f >= r1 as f64 {
             if self.looping {
-                self.frame = 0;
-                self.play_f0 = 0;
+                self.frame = r0;
+                self.play_f0 = r0;
                 self.play_t0 = get_time();
-                self.audio_req = Some(AudioReq::Start(0.0));
+                self.audio_req = Some(AudioReq::Start(self.proj.seconds(r0)));
             } else {
-                self.frame = total - 1;
+                self.frame = r1.saturating_sub(1);
                 self.playing = false;
+                self.play_range = None;
                 self.audio_req = Some(AudioReq::Stop);
             }
         } else {
@@ -855,14 +1325,14 @@ impl App {
         self.peaks.insert(sid, audio::peaks(&samples));
         self.proj.sources.push(AudioSource { id: sid, name: name.to_string(), blob: None, samples: Arc::new(samples) });
         if self.proj.audio_tracks.is_empty() {
-            self.proj.audio_tracks.push(AudioTrack { id: new_id(), name: "A1".into(), muted: false, clips: vec![] });
+            self.proj.audio_tracks.push(AudioTrack { id: new_id(), name: "A1".into(), muted: false, solo: false, locked: false, clips: vec![] });
         }
         // first track that is free at the playhead
         let ti = match self.proj.audio_tracks.iter().position(|t| !t.clips.iter().any(|c| c.start < at + secs && c.end() > at)) {
             Some(i) => i,
             None => {
                 let n = self.proj.audio_tracks.len() + 1;
-                self.proj.audio_tracks.push(AudioTrack { id: new_id(), name: format!("A{n}"), muted: false, clips: vec![] });
+                self.proj.audio_tracks.push(AudioTrack { id: new_id(), name: format!("A{n}"), muted: false, solo: false, locked: false, clips: vec![] });
                 n - 1
             }
         };
@@ -953,7 +1423,12 @@ impl App {
         }
         let now = get_time();
         // save 3 s after the last change, at most every 20 s while working
-        if self.dirty && self.stroke.is_none() && now - self.changed_at > 3.0 && now - self.saved_at > 20.0 {
+        // Auto-save (minutes): 0 = Never
+        let minutes = self.prefs.get(crate::prefs::Pref::AutosaveMinutes);
+        if minutes < 0.5 {
+            return;
+        }
+        if self.dirty && self.stroke.is_none() && now - self.changed_at > 3.0 && now - self.saved_at > minutes as f64 * 60.0 {
             self.saved_at = now;
             let p = self.proj.clone();
             let cache = self.blobs.clone();
@@ -994,10 +1469,26 @@ impl App {
             self.say(m);
             return;
         }
+        if SELECT_GROUP.contains(&t) {
+            self.select_group_tool = t;
+        }
+        if PAINT_GROUP.contains(&t) {
+            self.paint_group_tool = t;
+        }
+        if BRUSH_GROUP.contains(&t) {
+            self.brush_group_tool = t;
+        }
+        if SHAPE_GROUP.contains(&t) {
+            self.shape_group_tool = t;
+        }
+        if NAV_GROUP.contains(&t) {
+            self.nav_group_tool = t;
+        }
         if t != self.tool {
-            if !t.selects() {
+            if !t.selects() || t == Tool::LayerTransform || self.tool == Tool::LayerTransform {
                 self.commit_floating();
             }
+            self.lt.snap_cache = None;
             self.commit_text();
             if self.poly.len() >= 2 {
                 self.finish_polyline(false);

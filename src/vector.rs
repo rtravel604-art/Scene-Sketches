@@ -122,6 +122,12 @@ pub fn stroke_mask(mask: &mut [u8], w: u32, h: u32, s: &VStroke) -> IRect {
     if matches!(s.kind, StrokeKind::Fill | StrokeKind::Gap) {
         return IRect::EMPTY;
     }
+    if s.kind == StrokeKind::Pencil && s.pen.is_some() {
+        return crate::pencil::pen_mask(mask, w, h, s, true);
+    }
+    if matches!(s.kind, StrokeKind::Brush | StrokeKind::Stencil) && s.brush.is_some() {
+        return crate::brush::brush_mask(mask, w, h, s, true);
+    }
     let pts = flatten(s);
     if pts.is_empty() {
         return IRect::EMPTY;
@@ -138,9 +144,26 @@ pub fn stroke_mask(mask: &mut [u8], w: u32, h: u32, s: &VStroke) -> IRect {
     } else {
         let tip = tip_of(s);
         let stamp = matches!(s.kind, StrokeKind::Stamp(_));
+        let pencil_arc = s.kind == StrokeKind::Pencil && s.texture > 0;
+        let tex = s.texture;
+        let ts = s.texture_scale;
+        let tst = s.texture_strength;
         let p0 = pts[0];
-        rect = rect.union(&raster::dab(mask, w, h, p0.0, p0.1, radius(s, p0.2), alpha(s, p0.2), tip, 0.0));
+        let arc0 = if pencil_arc {
+            if pts.len() >= 2 {
+                let dx = pts[1].0 - p0.0;
+                let dy = pts[1].1 - p0.1;
+                let l = (dx * dx + dy * dy).sqrt();
+                if l > 1e-4 { Some((0.0, dx / l, dy / l)) } else { Some((0.0, 1.0, 0.0)) }
+            } else {
+                Some((0.0, 1.0, 0.0))
+            }
+        } else {
+            None
+        };
+        rect = rect.union(&raster::dab_tex(mask, w, h, p0.0, p0.1, radius(s, p0.2), alpha(s, p0.2), tip, 0.0, tex, ts, tst, arc0));
         let mut carry = 0.0f32;
+        let mut arc_s = 0.0f32;
         for k in 1..pts.len() {
             let (ax, ay, ap) = pts[k - 1];
             let (bx, by, bp) = pts[k];
@@ -157,17 +180,29 @@ pub fn stroke_mask(mask: &mut [u8], w: u32, h: u32, s: &VStroke) -> IRect {
                 let kk = t / len;
                 let pr = ap + (bp - ap) * kk;
                 let r = radius(s, pr);
-                rect = rect.union(&raster::dab(mask, w, h, ax + ux * t, ay + uy * t, r, alpha(s, pr), tip, if stamp { angle } else { 0.0 }));
+                let adir = if pencil_arc { Some((arc_s + t, ux, uy)) } else { None };
+                rect = rect.union(&raster::dab_tex(mask, w, h, ax + ux * t, ay + uy * t, r, alpha(s, pr), tip, if stamp { angle } else { 0.0 }, tex, ts, tst, adir));
                 t += spacing(s, r);
             }
             carry = t - len;
+            arc_s += len;
         }
     }
     // flat tips: cut the round end off at the end point
+    let rr = |p: f32| radius(s, p) + 2.0;
+    cut_caps(mask, w, h, s, &pts, &rr);
+    if s.join != Join::Round {
+        rect = rect.union(&crate::pencil::add_joins(mask, w, h, s));
+    }
+    rect.clamp(w, h)
+}
+
+/// Flat (and bevelled) tips: cut the round end of an open line off at its end points.
+pub fn cut_caps(mask: &mut [u8], w: u32, h: u32, s: &VStroke, pts: &[(f32, f32, f32)], rr: &dyn Fn(f32) -> f32) {
     if !s.closed && pts.len() >= 2 {
         let n = pts.len();
         for (cap, e, nb) in [(s.cap_start, pts[0], pts[1.min(n - 1)]), (s.cap_end, pts[n - 1], pts[n.saturating_sub(2)])] {
-            if cap != Cap::Flat {
+            if cap == Cap::Round {
                 continue;
             }
             let (dx, dy) = (e.0 - nb.0, e.1 - nb.1);
@@ -175,8 +210,24 @@ pub fn stroke_mask(mask: &mut [u8], w: u32, h: u32, s: &VStroke) -> IRect {
             if l < 1e-4 {
                 continue;
             }
-            let (dx, dy) = (dx / l, dy / l);
-            let r = radius(s, e.2) + 2.0;
+            let (mut dx, mut dy) = (dx / l, dy / l);
+            // Bevel: cut at the angle of the cut (the cutter stroke), facing out of the line
+            if let Cap::Bevel(nx, ny) = cap {
+                let k = (nx * nx + ny * ny).sqrt();
+                if k > 1e-4 {
+                    let (mut bx, mut by) = (nx / k, ny / k);
+                    if bx * dx + by * dy < 0.0 {
+                        bx = -bx;
+                        by = -by;
+                    }
+                    // not too sharp a point
+                    if bx * dx + by * dy > 0.25 {
+                        dx = bx;
+                        dy = by;
+                    }
+                }
+            }
+            let r = rr(e.2);
             let x0 = ((e.0 - r).floor() as i32).max(0);
             let x1 = ((e.0 + r).ceil() as i32).min(w as i32);
             let y0 = ((e.1 - r).floor() as i32).max(0);
@@ -195,7 +246,6 @@ pub fn stroke_mask(mask: &mut [u8], w: u32, h: u32, s: &VStroke) -> IRect {
             }
         }
     }
-    rect.clamp(w, h)
 }
 
 /// Composite one line onto pixels in place.
@@ -213,6 +263,8 @@ pub fn apply_inplace(px: &mut [u8], mask: &[u8], w: u32, rect: IRect, s: &VStrok
                 StrokeMode::Paint => raster::over(d, s.color, m),
                 StrokeMode::Erase => d[3] = (d[3] as f32 * (1.0 - m)).round() as u8,
                 StrokeMode::Stencil => {
+                    // Repaint: the colour is replaced where the brush covers enough
+                    let m = if s.repaint { (m * 2.0).min(1.0) } else { m };
                     if d[3] > 0 {
                         for k in 0..3 {
                             d[k] = (d[k] as f32 + (s.color[k] as f32 - d[k] as f32) * m).round() as u8;
@@ -292,14 +344,21 @@ pub fn gaps_of(strokes: &[VStroke]) -> Vec<VStroke> {
 
 /// Rebuild a layer's pixels from its flattened base and its editable lines.
 pub fn rerender(l: &mut Layer, w: u32, h: u32) {
+    let px = render_pixels(l.base.as_ref(), &l.strokes, w, h);
+    l.pixels = Some(Arc::new(px));
+    l.version = new_version();
+}
+
+/// The picture a base and a list of lines make (safe to run on another thread).
+pub fn render_pixels(base: Option<&Arc<Vec<u8>>>, strokes: &[VStroke], w: u32, h: u32) -> Vec<u8> {
     let n = (w * h) as usize;
-    let mut px = match &l.base {
+    let mut px = match base {
         Some(b) if b.len() == n * 4 => (**b).clone(),
         _ => vec![0u8; n * 4],
     };
     let mut mask = vec![0u8; n];
-    let gaps = gaps_of(&l.strokes);
-    for s in l.strokes.iter() {
+    let gaps = gaps_of(strokes);
+    for s in strokes.iter() {
         if s.kind == StrokeKind::Fill {
             render_fill(&mut px, w, h, s, &gaps);
             continue;
@@ -314,8 +373,7 @@ pub fn rerender(l: &mut Layer, w: u32, h: u32) {
             mask[a..a + r.w() as usize].iter_mut().for_each(|v| *v = 0);
         }
     }
-    l.pixels = Some(Arc::new(px));
-    l.version = new_version();
+    px
 }
 
 // ------------------------------------------------------------ geometry for the Contour Editor

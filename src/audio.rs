@@ -113,39 +113,89 @@ fn parse_wav16(b: &[u8]) -> Option<Vec<f32>> {
 }
 
 pub fn encode_wav(samples: &[f32]) -> Vec<u8> {
-    let data_len = (samples.len() * 2) as u32;
+    encode_wav_fmt(samples, SAMPLE_RATE, 16, true)
+}
+
+/// Encode stereo 44.1 kHz samples to a WAV file with chosen sample rate, bit depth (8 or 16), and Mono/Stereo channels.
+pub fn encode_wav_fmt(samples: &[f32], out_rate: u32, bits: u16, stereo: bool) -> Vec<u8> {
+    let out_rate = out_rate.clamp(8000, 96000);
+    let bits: u16 = if bits == 8 { 8 } else { 16 };
+    let ch: u16 = if stereo { 2 } else { 1 };
+    let in_frames = samples.len() / 2;
+    let out_frames = if out_rate == SAMPLE_RATE {
+        in_frames
+    } else {
+        ((in_frames as f64 * out_rate as f64 / SAMPLE_RATE as f64).round() as usize).max(1)
+    };
+    let bytes_per_sample = (bits / 8) as u32;
+    let data_len = (out_frames as u32) * (ch as u32) * bytes_per_sample;
+    let byte_rate = out_rate * (ch as u32) * bytes_per_sample;
+    let block_align = ch * (bits / 8);
+
     let mut v = Vec::with_capacity(44 + data_len as usize);
     v.extend_from_slice(b"RIFF");
     v.extend_from_slice(&(36 + data_len).to_le_bytes());
     v.extend_from_slice(b"WAVEfmt ");
     v.extend_from_slice(&16u32.to_le_bytes());
-    v.extend_from_slice(&1u16.to_le_bytes());
-    v.extend_from_slice(&2u16.to_le_bytes());
-    v.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
-    v.extend_from_slice(&(SAMPLE_RATE * 4).to_le_bytes());
-    v.extend_from_slice(&4u16.to_le_bytes());
-    v.extend_from_slice(&16u16.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    v.extend_from_slice(&ch.to_le_bytes());
+    v.extend_from_slice(&out_rate.to_le_bytes());
+    v.extend_from_slice(&byte_rate.to_le_bytes());
+    v.extend_from_slice(&block_align.to_le_bytes());
+    v.extend_from_slice(&bits.to_le_bytes());
     v.extend_from_slice(b"data");
     v.extend_from_slice(&data_len.to_le_bytes());
-    for s in samples {
-        v.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+
+    let push_sample = |out: &mut Vec<u8>, s: f32| {
+        let clamped = s.clamp(-1.0, 1.0);
+        if bits == 8 {
+            out.push(((clamped * 127.0 + 128.0).round() as u8).clamp(0, 255));
+        } else {
+            out.extend_from_slice(&((clamped * 32767.0) as i16).to_le_bytes());
+        }
+    };
+
+    for of in 0..out_frames {
+        let (l, r) = if in_frames == 0 {
+            (0.0, 0.0)
+        } else if out_rate == SAMPLE_RATE {
+            (samples[of * 2], samples[of * 2 + 1])
+        } else {
+            let src_pos = (of as f64 * SAMPLE_RATE as f64 / out_rate as f64).min((in_frames - 1) as f64);
+            let i0 = src_pos.floor() as usize;
+            let i1 = (i0 + 1).min(in_frames - 1);
+            let frac = (src_pos - i0 as f64) as f32;
+            let l = samples[i0 * 2] * (1.0 - frac) + samples[i1 * 2] * frac;
+            let r = samples[i0 * 2 + 1] * (1.0 - frac) + samples[i1 * 2 + 1] * frac;
+            (l, r)
+        };
+        if stereo {
+            push_sample(&mut v, l);
+            push_sample(&mut v, r);
+        } else {
+            push_sample(&mut v, (l + r) * 0.5);
+        }
     }
     v
 }
 
-/// Mix every unmuted track from `from` to `to` seconds (stereo 44.1k).
-pub fn mixdown(p: &Project, from: f64, to: f64) -> Vec<f32> {
+/// Mix every unmuted track (or a specific track index) from `from` to `to` seconds (stereo 44.1k).
+pub fn mix_tracks(p: &Project, only_track: Option<usize>, from: f64, to: f64) -> Vec<f32> {
     let n = (((to - from).max(0.0)) * SAMPLE_RATE as f64).round() as usize;
     let mut out = vec![0f32; n * 2];
-    for t in &p.audio_tracks {
-        if t.muted {
+    let any_solo = only_track.is_none() && p.audio_tracks.iter().any(|t| t.solo);
+    for (ti, t) in p.audio_tracks.iter().enumerate() {
+        if let Some(target) = only_track {
+            if ti != target {
+                continue;
+            }
+        } else if t.muted || (any_solo && !t.solo) {
             continue;
         }
         for c in &t.clips {
             let Some(src) = p.source(c.source) else { continue };
             let s = &src.samples;
             let src_frames = s.len() / 2;
-            // timeline frame range covered by the clip
             let clip_start = ((c.start - from) * SAMPLE_RATE as f64).round() as i64;
             let in_frame = (c.trim_in * SAMPLE_RATE as f64).round() as i64;
             let len = (c.length() * SAMPLE_RATE as f64).round() as i64;
@@ -167,6 +217,11 @@ pub fn mixdown(p: &Project, from: f64, to: f64) -> Vec<f32> {
         *v = v.clamp(-1.0, 1.0);
     }
     out
+}
+
+/// Mix every unmuted track from `from` to `to` seconds (stereo 44.1k).
+pub fn mixdown(p: &Project, from: f64, to: f64) -> Vec<f32> {
+    mix_tracks(p, None, from, to)
 }
 
 pub fn has_audio(p: &Project) -> bool {
